@@ -454,10 +454,16 @@ sap.ui.define([
 				MessageBox.warning("Vui lòng chọn nhà cung cấp.");
 				return;
 			}
-			if (!sPrice || Number(sPrice) <= 0) {
-				MessageBox.warning("Giá báo phải là số lớn hơn 0.");
+			// 23/08/2026: nang tu "> 0" len Config.MIN_MONEY_VND — xem webapp/model/Config.js.
+			if (!sPrice || Number(sPrice) < Config.MIN_MONEY_VND) {
+				var oPriceIn = oView.byId("inQuotePrice");
+				oPriceIn.setValueState("Error");
+				oPriceIn.setValueStateText("Giá báo phải từ " + Config.minMoneyText() + " trở lên.");
+				oPriceIn.focus();
+				MessageBox.warning("Giá báo phải từ " + Config.minMoneyText() + " trở lên.");
 				return;
 			}
+			oView.byId("inQuotePrice").setValueState("None");
 			if (!sSource || !sSource.trim()) {
 				MessageBox.warning("Vui lòng nhập căn cứ của báo giá. VD: email nhà cung cấp gửi ngày 20/08/2026.");
 				return;

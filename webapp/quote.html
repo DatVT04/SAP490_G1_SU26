@@ -226,7 +226,8 @@
 				<div class="grid">
 					<div class="field full">
 						<label for="fPrice">Tổng giá báo (VND, chưa gồm VAT) <span class="req">*</span></label>
-						<input type="number" id="fPrice" min="1" step="1" inputmode="numeric" placeholder="VD: 42000000" required>
+						<input type="number" id="fPrice" min="1000" step="1" inputmode="numeric" placeholder="VD: 42000000" required>
+						<div class="hint">Tối thiểu 1.000 VND.</div>
 						<div class="price-preview" id="pricePreview"></div>
 					</div>
 
@@ -296,6 +297,11 @@
 	var data = null;
 	// Danh tinh da xac thuc cua nguoi dang mo trang. CREDENTIAL duoc gui kem moi
 	// lan POST — server xac thuc lai tu dau chu khong tin trang nay.
+	// PHAI GIU BANG src/config/org.js -> MIN_MONEY_VND va webapp/model/Config.js.
+	// Truoc day chi chan "> 0" nen 1 VND cung nop duoc — gan nhu chac chan la go
+	// nham (thieu so 0) chu khong phai gia that.
+	var MIN_MONEY_VND = 1000;
+	var MIN_MONEY_TEXT = (1000).toLocaleString("vi-VN") + " VND";
 	var CREDENTIAL = null;
 	var IDENTITY = null;
 
@@ -527,7 +533,16 @@
 
 	function updatePreview() {
 		var v = Number($("fPrice").value);
-		$("pricePreview").textContent = (isFinite(v) && v > 0) ? money(v) + " VND" : "";
+		var el = $("pricePreview");
+		if (isFinite(v) && v > 0 && v < MIN_MONEY_VND) {
+			// Bao ngay tai o thay vi doi den luc bam gui — NCC go thieu mot so 0 la
+			// thay do ngay ben duoi.
+			el.textContent = money(v) + " VND — tối thiểu " + MIN_MONEY_TEXT;
+			el.style.color = "#B3261E";
+			return;
+		}
+		el.style.color = "";
+		el.textContent = (isFinite(v) && v > 0) ? money(v) + " VND" : "";
 	}
 
 	function submit(e) {
@@ -535,8 +550,8 @@
 		var price = Number($("fPrice").value);
 
 		var fb = $("formBanner");
-		if (!isFinite(price) || price <= 0) {
-			fb.appendChild(banner("err", "Vui lòng nhập tổng giá báo (lớn hơn 0)."));
+		if (!isFinite(price) || price < MIN_MONEY_VND) {
+			fb.appendChild(banner("err", "Tổng giá báo phải từ " + MIN_MONEY_TEXT + " trở lên."));
 			$("fPrice").focus();
 			return;
 		}

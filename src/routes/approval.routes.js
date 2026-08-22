@@ -11,7 +11,7 @@ const { findActiveEmployeeByEmail } = require("../services/employee.service");
 const { extractSapErrorMessage, odataEscape } = require("../lib/sap-client");
 const { boolToSapX } = require("../lib/sap-format");
 const { budgetOrderOfCostCenter, buildApprovalFlagsByCostCenter } = require("../services/approval.service");
-const { BUDGET_ACCT_CAT } = require("../config/org");
+const { BUDGET_ACCT_CAT, MIN_MONEY_VND } = require("../config/org");
 const { notifyPurchasing, notifyRequester } = require("../services/notify.service");
 const { attachPoNumbers, createPRInSAP, createPrDraft, enrichWithRfqAward, fetchPrDraftById, fetchPrDraftList, mapClientItemToSapDeep, updatePrDraft } = require("../services/pr.service");
 const { markAssetsUsed } = require("../services/material-config.service");
@@ -75,8 +75,13 @@ router.post("/api/approval/submit", async (req, res) => {
 		// Don gia BAT BUOC (yeu cau hoi dong review 19/08). Giao dien PR-01 da chan,
 		// nhung day moi la chot chan that: goi thang API bang Postman/DevTools van
 		// gui duoc gia 0 -> PR len SAP gia tri 0, RFQ va nguong ngan sach deu sai.
-		if (it.estimatedValue == null || it.estimatedValue === "" || Number(it.estimatedValue) <= 0) {
-			return res.status(400).json({ success: false, message: "Dong " + (i + 1) + ": Bat buoc nhap don gia (lon hon 0)." });
+		// 23/08/2026: nang tu "> 0" len MIN_MONEY_VND — xem ghi chu o src/config/org.js.
+		if (it.estimatedValue == null || it.estimatedValue === "" || Number(it.estimatedValue) < MIN_MONEY_VND) {
+			return res.status(400).json({
+				success: false,
+				message: "Dong " + (i + 1) + ": Don gia phai tu "
+					+ MIN_MONEY_VND.toLocaleString("vi-VN") + " VND tro len."
+			});
 		}
 		// 21/08/2026: khong con Cat 'A' o buoc lap de nghi. MOI dong — ke ca vat tu
 		// tai san (ZAST) — hach toan vao Cost Center cua phong (Cat 'K'); the tai san

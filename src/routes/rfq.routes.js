@@ -18,6 +18,8 @@ const { appBaseUrl, rfqQuoteLink } = require("../services/rfq-portal.service");
 const { backfillQuotationEmails, coveredLineSet, fetchRfqsByPr, formatItemLines, generateNextRfqId, itemsOfRfq, loadRfqContext, normalizeLineNo, parseItemLines, prFullyCovered, prLabelOf, promoteRfqAfterQuotation, resolveQuotationEmails } = require("../services/rfq.service");
 const { fetchAllVendorsFromSAP } = require("../services/vendor.service");
 
+const { MIN_MONEY_VND } = require("../config/org");
+
 const router = express.Router();
 
 
@@ -404,8 +406,12 @@ router.post("/api/rfq/:id/quotation", async (req, res) => {
 	if (!vendorNo) {
 		return res.status(400).json({ success: false, message: "Thieu vendorNo." });
 	}
-	if (quotedPrice == null || quotedPrice === "" || Number(quotedPrice) <= 0) {
-		return res.status(400).json({ success: false, message: "Gia bao gia (quotedPrice) khong hop le." });
+	// 23/08/2026: nang tu "> 0" len MIN_MONEY_VND — xem ghi chu o src/config/org.js.
+	if (quotedPrice == null || quotedPrice === "" || Number(quotedPrice) < MIN_MONEY_VND) {
+		return res.status(400).json({
+			success: false,
+			message: "Gia bao phai tu " + MIN_MONEY_VND.toLocaleString("vi-VN") + " VND tro len."
+		});
 	}
 	if (!sourceNote || !String(sourceNote).trim()) {
 		return res.status(400).json({ success: false, message: "Bat buoc nhap sourceNote (can cu nhap bao gia, vd email NCC ngay nao)." });

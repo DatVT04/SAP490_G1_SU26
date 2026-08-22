@@ -8,6 +8,7 @@
 
 const express = require("express");
 const { PAYMENT_TERMS } = require("../config/payment-terms");
+const { MIN_MONEY_VND } = require("../config/org");
 const { daysUntilDeadline, formatDeadlineVi } = require("../lib/html");
 const { extractSapErrorMessage, odataEscape, sapFetchCsrfToken, sapWrite } = require("../lib/sap-client");
 const { sapDateOnly, sapTimestamp, sapTsToIso } = require("../lib/sap-format");
@@ -224,9 +225,13 @@ router.post("/api/public/rfq/quote", async (req, res) => {
 		return res.status(503).json({ success: false, message: "Hệ thống đang bảo trì, vui lòng thử lại sau." });
 	}
 
+	// 23/08/2026: nang tu "> 0" len MIN_MONEY_VND — xem ghi chu o src/config/org.js.
 	const price = Number(body.quotedPrice);
-	if (!isFinite(price) || price <= 0) {
-		return res.status(400).json({ success: false, message: "Vui lòng nhập tổng giá báo hợp lệ (lớn hơn 0)." });
+	if (!isFinite(price) || price < MIN_MONEY_VND) {
+		return res.status(400).json({
+			success: false,
+			message: "Tổng giá báo phải từ " + MIN_MONEY_VND.toLocaleString("vi-VN") + " VND trở lên."
+		});
 	}
 	// Ma dieu khoan phai nam trong danh muc — khong nhan chuoi tu do tu ben ngoai
 	// (day la du lieu cong khai, ai cung POST duoc neu co link).

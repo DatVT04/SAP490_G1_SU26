@@ -463,6 +463,18 @@ sap.ui.define([
 			oCtx.getModel().setProperty(oCtx.getPath() + "/estimatedValue", nValue);
 			oInput.setValue(this.formatMoney(nValue));
 
+			// Bao ngay tai o thay vi doi den luc bam "Gửi đề nghị": bang co nhieu dong,
+			// bao o hop thoai thi nguoi dung con phai do xem dong nao sai.
+			// Bo trong van cho qua o day (dong moi them chua nhap gi) — chot bat buoc
+			// nam o luc bam gui.
+			if (nValue > 0 && nValue < Config.MIN_MONEY_VND) {
+				oInput.setValueState("Error");
+				oInput.setValueStateText("Đơn giá phải từ " + Config.minMoneyText() + " trở lên.");
+			} else {
+				oInput.setValueState("None");
+				oInput.setValueStateText("");
+			}
+
 			this._recalcTotal();
 		},
 
@@ -791,8 +803,10 @@ sap.ui.define([
 					MessageBox.warning("Dòng " + idx + ": Vui lòng nhập số lượng hợp lệ.");
 					return;
 				}
-				if (!item.estimatedValue || Number(item.estimatedValue) <= 0) {
-					MessageBox.warning("Dòng " + idx + ": Vui lòng nhập đơn giá hợp lệ.");
+				// 23/08/2026: nang tu "> 0" len Config.MIN_MONEY_VND. Don gia 1 VND gan
+				// nhu chac chan la go nham (thieu so 0) chu khong phai gia that.
+				if (!item.estimatedValue || Number(item.estimatedValue) < Config.MIN_MONEY_VND) {
+					MessageBox.warning("Dòng " + idx + ": Đơn giá phải từ " + Config.minMoneyText() + " trở lên.");
 					return;
 				}
 				// Mọi dòng (kể cả ZAST) bắt buộc Bộ phận

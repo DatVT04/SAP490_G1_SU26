@@ -16,6 +16,23 @@ sap.ui.define([], function () {
 		BACKEND: bIsLocal ? "http://localhost:3001" : "",
 
 		/**
+		 * So tien nho nhat duoc phep nhap o MOI o nhap tien (23/08/2026).
+		 *
+		 * Truoc day cac o chi chan "> 0" nen 1 VND cung qua — gan nhu chac chan la
+		 * go nham (thieu so 0) chu khong phai gia that, ma no keo theo ca chuoi:
+		 * PR len SAP sai gia tri, so sanh bao gia sai, tru ngan sach sai.
+		 *
+		 * PHAI GIU BANG src/config/org.js -> MIN_MONEY_VND. Lech nhau thi frontend
+		 * cho nhap ma backend chan, nguoi dung khong hieu chuyen gi.
+		 */
+		MIN_MONEY_VND: 1000,
+
+		/** "1.000 VND" — dung trong cac cau bao loi cho thong nhat. */
+		minMoneyText: function () {
+			return (1000).toLocaleString("vi-VN") + " VND";
+		},
+
+		/**
 		 * Ghep Ho + Ten theo dung thu tu tieng Viet (Ho truoc, Ten/Ten dem sau).
 		 * Khong dung truc tiep FullName tra ve tu SAP vi ben ABAP dang ghep theo
 		 * thu tu Vorna+Nachn (kieu phuong Tay: Ten truoc, Ho sau) -> sai chieu hien thi.

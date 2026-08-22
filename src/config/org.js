@@ -67,8 +67,23 @@ const BUDGET_ACCT_CAT = "F";
 // offset 0. Hai loai field, hai offset — dung tron lan.
 // ============================================================================
 const SAP_TZ_OFFSET_MIN = Number(process.env.SAP_TZ_OFFSET_MIN || 120);
+// ============================================================================
+// SO TIEN NHO NHAT DUOC PHEP NHAP (23/08/2026)
+//
+// Truoc day moi o nhap tien chi chan "> 0", tuc la 1 VND cung qua. Mot don gia
+// 1 VND gan nhu chac chan la go nham (thieu so 0, hoac go vao nham o) chu khong
+// phai gia that — ma no keo theo ca chuoi: PR len SAP sai gia tri, so sanh bao
+// gia sai, hach toan ngan sach sai. VND khong co don vi le nen 1.000 la moc
+// thap nhat con co y nghia trong thuc te.
+//
+// Ap dung cho MOI o nhap tien: don gia o PR-01, gia bao o RFQ-02, va gia NCC tu
+// nop tren portal. Ca frontend lan backend deu kiem — frontend de bao som, backend
+// vi goi thang API bang Postman/DevTools thi khong qua frontend.
+// ============================================================================
+const MIN_MONEY_VND = 1000;
 module.exports = {
 	PORT,
+	MIN_MONEY_VND,
 	BUDGET_ACCT_CAT,
 	LEGAL_ESCALATION_THRESHOLD,
 	ODATA_SERVICE_PATH,
