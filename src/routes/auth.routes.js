@@ -7,10 +7,10 @@
 
 
 const express = require("express");
-const axios = require("axios");
 const { ORG_DEFAULTS } = require("../config/org");
 const { PAYMENT_TERMS } = require("../config/payment-terms");
 const { findActiveEmployeeByEmail } = require("../services/employee.service");
+const { verifyGoogleIdToken } = require("../lib/google-auth");
 
 const router = express.Router();
 
@@ -70,31 +70,15 @@ router.post("/api/login/google", async (req, res) => {
 	if (!credential) {
 		return res.status(400).json({ success: false, message: "Thieu Google ID token." });
 	}
-	if (!process.env.GOOGLE_CLIENT_ID) {
-		return res.status(503).json({ success: false, message: "Dang nhap Google chua duoc cau hinh (thieu GOOGLE_CLIENT_ID)." });
+
+	// 23/08/2026: khoi xac minh chuyen sang src/lib/google-auth.js de portal bao
+	// gia cua NCC dung chung mot ham, tranh hai duong xac minh lech nhau.
+	const verified = await verifyGoogleIdToken(credential);
+	if (!verified.ok) {
+		return res.status(verified.status).json({ success: false, message: verified.message });
 	}
 
-	let payload;
-	try {
-		const verifyResp = await axios.get(
-			"https://oauth2.googleapis.com/tokeninfo",
-			{ params: { id_token: credential }, timeout: 8000 }
-		);
-		payload = verifyResp.data;
-	} catch (error) {
-		console.error("❌ [login/google] Token khong hop le/het han:", error.message);
-		return res.status(401).json({ success: false, message: "Phien dang nhap Google khong hop le hoac da het han, vui long thu lai." });
-	}
-
-	if (payload.aud !== process.env.GOOGLE_CLIENT_ID) {
-		console.error("❌ [login/google] Sai audience — token khong phai cap cho app nay.");
-		return res.status(401).json({ success: false, message: "Token khong hop le." });
-	}
-	if (payload.email_verified !== "true" && payload.email_verified !== true) {
-		return res.status(401).json({ success: false, message: "Email Google chua duoc xac minh." });
-	}
-
-	const email = payload.email;
+	const email = verified.email;
 	if (!process.env.SAP_HOST) {
 		return res.status(503).json({ success: false, message: "He thong SAP chua duoc cau hinh (thieu SAP_HOST)." });
 	}
@@ -107,7 +91,7 @@ router.post("/api/login/google", async (req, res) => {
 				message: `Email ${email} chua duoc cap quyen truy cap he thong (khong co trong SAP hoac da bi khoa).`
 			});
 		}
-		return res.json({ success: true, employee, googlePicture: payload.picture || null });
+		return res.json({ success: true, employee, googlePicture: verified.picture });
 	} catch (error) {
 		console.error("❌ [login/google] Loi ket noi SAP:", error.message);
 		return res.status(502).json({ success: false, message: "Khong the ket noi toi he thong SAP." });

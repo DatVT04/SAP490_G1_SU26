@@ -13,7 +13,7 @@ const { ODATA_SERVICE_PATH, ORG_DEFAULTS } = require("../config/org");
 const { extractSapErrorMessage, odataEscape, sapAuth, sapRead, sapWrite } = require("../lib/sap-client");
 const { notifyCeos, notifyPurchasing, notifyRequester } = require("../services/notify.service");
 const { attachQuotationEvidence } = require("../services/decision-context.service");
-const { sendPOEmailToVendor } = require("../services/po-mail.service");
+const { isValidEmail, sendPOEmailToVendor } = require("../services/po-mail.service");
 const { enrichWithRfqAward, fetchPRItemsFromSAP, fetchPrDraftById, fetchPrDraftList, pickRealItemNo, updatePrDraft } = require("../services/pr.service");
 const { fetchRfqsByPr } = require("../services/rfq.service");
 
@@ -52,6 +52,16 @@ router.post("/api/po/create", async (req, res) => {
 
 	if (!vendorNo || !Array.isArray(items) || items.length === 0) {
 		return res.status(400).json({ success: false, message: "Thiếu thông tin Nhà cung cấp hoặc danh sách vật tư." });
+	}
+
+	// Chan email sai dinh dang TRUOC khi goi SAP. Tao PO la buoc khong hoan tac
+	// duoc trong ung dung; de no chay xong roi moi phat hien mail khong gui duoc
+	// thi da muon. Thu tu dung la: sai email -> khong tao PO, sua roi tao lai.
+	if (!isValidEmail(vendorEmail)) {
+		return res.status(400).json({
+			success: false,
+			message: "Email nhà cung cấp không hợp lệ nên chưa tạo đơn hàng. Vui lòng sửa lại ô Email rồi bấm tạo lại. Ví dụ: sales@congtyabc.com"
+		});
 	}
 
 	const totalValue = items.reduce(
@@ -354,6 +364,81 @@ router.post("/api/po/create", async (req, res) => {
 			// hong) ma cau gop o tren khong the hien het — mo tab Network la doc duoc ngay.
 			sapErrorDetails: sapDetails,
 			sapHttpStatus: error.response?.status || null
+		});
+	}
+});
+
+
+// ── API GUI LAI EMAIL DON HANG CHO NCC ──
+//
+// 22/08/2026. Truoc day khi mail hong, man hinh chi bao "vui long gui thu cong":
+// nguoi mua phai tu soan mail tay, mat sach mau HTML co logo, bang hang, tong tien
+// — tuc la NCC nhan duoc mot thu khac han cac don hang truoc do.
+//
+// Route nay KHONG dung toi SAP: chung tu da nam tren SAP roi, day chi dung lai
+// dung noi dung mail tu payload ma man hinh van con giu va gui lai. Nho vay gui
+// lai bao nhieu lan cung khong the sinh them PO hay sua so lieu da ghi.
+router.post("/api/po/resend-mail", async (req, res) => {
+	const {
+		poNumber,
+		vendorEmail,
+		items,
+		currency,
+		docDate,
+		companyCode,
+		buyerName,
+		buyerPhone,
+		deliveryAddress,
+		receiverName,
+		receiverPhone,
+		deliveryDate,
+		paymentMethod,
+		paymentTerms
+	} = req.body || {};
+
+	const po = String(poNumber || "").trim();
+	if (!po) {
+		return res.status(400).json({ success: false, message: "Thiếu mã đơn hàng cần gửi lại email." });
+	}
+	if (!isValidEmail(vendorEmail)) {
+		return res.status(400).json({
+			success: false,
+			message: "Email nhà cung cấp không hợp lệ. Ví dụ: sales@congtyabc.com"
+		});
+	}
+	if (!Array.isArray(items) || items.length === 0) {
+		return res.status(400).json({ success: false, message: "Thiếu danh sách vật tư để dựng lại nội dung email." });
+	}
+
+	try {
+		const sent = await sendPOEmailToVendor(String(vendorEmail).trim(), po, {
+			items,
+			currency,
+			docDate,
+			companyCode,
+			buyerName,
+			buyerPhone,
+			deliveryAddress,
+			receiverName,
+			receiverPhone,
+			deliveryDate,
+			paymentMethod,
+			paymentTerms
+		});
+		if (!sent) {
+			return res.status(502).json({
+				success: false,
+				emailSent: false,
+				message: "Máy chủ gửi mail chưa nhận được đơn hàng này. Vui lòng thử lại sau ít phút."
+			});
+		}
+		return res.json({ success: true, emailSent: true, poNumber: po });
+	} catch (mailError) {
+		console.error("[POST /api/po/resend-mail] Gui lai mail PO " + po + " that bai:", mailError.message);
+		return res.status(502).json({
+			success: false,
+			emailSent: false,
+			message: "Không gửi được email cho nhà cung cấp: " + mailError.message
 		});
 	}
 });

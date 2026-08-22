@@ -2,10 +2,11 @@ sap.ui.define([
 	"sap/ui/core/mvc/Controller",
 	"sap/ui/model/json/JSONModel",
 	"sap/ui/model/Filter",
+	"sap/ui/model/FilterOperator",
 	"sap/ui/core/format/NumberFormat",
 	"sap/m/MessageBox",
 	"com/qdavy/procurement/model/Config"
-], function (Controller, JSONModel, Filter, NumberFormat, MessageBox, Config) {
+], function (Controller, JSONModel, Filter, FilterOperator, NumberFormat, MessageBox, Config) {
 	"use strict";
 
 	var BACKEND = Config.BACKEND;
@@ -90,6 +91,7 @@ sap.ui.define([
 		},
 
 		_loadHistory: function () {
+			var that = this;
 			var oUser = this.getOwnerComponent().getModel("user").getData() || {};
 			var oModel = this.getView().getModel("hist");
 			var sEmail = oUser.email || "";
@@ -136,10 +138,11 @@ sap.ui.define([
 					oModel.setProperty("/busy", false);
 					var aPending = (oResult && oResult.pending) ? oResult.pending : [];
 					var aHistory = (oResult && oResult.history) ? oResult.history : [];
+					that._tagSearchText(aPending);
+					that._tagSearchText(aHistory);
 					oModel.setProperty("/pending", aPending);
 					oModel.setProperty("/history", aHistory);
-					oModel.setProperty("/pendingCountText", aPending.length + " đề nghị");
-					oModel.setProperty("/historyCountText", aHistory.length + " đề nghị");
+					that._applyHistoryFilter();
 				})
 				.catch(function () {
 					oModel.setProperty("/busy", false);
@@ -154,30 +157,68 @@ sap.ui.define([
 		// onRefresh da XOA 21/08/2026 cung luc bo nut mui ten reload tren thanh tim kiem.
 		// Danh sach van duoc nap lai moi lan vao man (_onRouteMatched -> _loadHistory).
 
-		onSearch: function (oEvent) {
-			var sQuery = (oEvent.getParameter("newValue") || "").trim().toLowerCase();
+		// ── TIM TRONG DANH SACH ────────────────────────────────────────────────
+		//
+		// BAN CU (hong tu dau, sua 23/08/2026): dung
+		//     new Filter({ path: "", test: matchRow })
+		// roi trong matchRow goi oCtx.getObject(). UI5 KHONG truyen binding context
+		// vao ham test — no truyen GIA TRI tai path. Voi path rong thi gia tri do
+		// chinh la object cua dong, khong co ham getObject -> nem TypeError ngay
+		// trong luc loc -> ca loi goi filter() bi huy -> bang khong loc gi ca. Loi
+		// nem trong callback nen chi hien o console, man hinh im lang nhu khong sao.
+		//
+		// BAN NAY: moi dong duoc gan san mot chuoi SearchText luc nap du lieu, roi
+		// loc bang Filter chuan (Contains). Khong con ham test tu viet, khong con
+		// phu thuoc vao hanh vi cua path rong.
+		_tagSearchText: function (aRows) {
 			var that = this;
+			(aRows || []).forEach(function (o) {
+				if (!o) { return; }
+				// Gom ca gia tri TINH RA (ten phong ban, so ngan sach) chu khong chi
+				// cac truong co san — nguoi dung tim "Cong nghe" hay "600165" deu ra.
+				o.SearchText = [
+					o.PRId, o.SapPRId, o.InternalId, o.DisplayId, o.RequesterEmail,
+					that.formatCostCenters(o), that.formatInternalOrders(o)
+				].map(function (v) { return String(v === null || v === undefined ? "" : v); })
+					.join(" ").toLowerCase();
+			});
+			return aRows;
+		},
 
-			function matchRow(oCtx) {
-				if (!sQuery) { return true; }
-				var o = oCtx.getObject() || {};
-				var sPR = String(o.PRId || "") + " " + String(o.SapPRId || "");
-				var sEmail = String(o.RequesterEmail || "");
-				var sCC = that.formatCostCenters(o).toLowerCase();
-				var sIO = that.formatInternalOrders(o).toLowerCase();
-				return (sPR + " " + sEmail + " " + sCC + " " + sIO).toLowerCase().indexOf(sQuery) !== -1;
-			}
+		onSearch: function (oEvent) {
+			// liveChange tra "newValue", nut kinh lup tra "query" — nhan ca hai.
+			var sNew = oEvent.getParameter("newValue");
+			this._sHistoryQuery = String(
+				(sNew !== undefined && sNew !== null) ? sNew : (oEvent.getParameter("query") || "")
+			).trim().toLowerCase();
+			this._applyHistoryFilter();
+		},
 
-			var aFilters = sQuery ? [new Filter({ path: "", test: matchRow })] : [];
+		_applyHistoryFilter: function () {
+			var sQuery = this._sHistoryQuery || "";
+			var aFilters = sQuery ? [new Filter("SearchText", FilterOperator.Contains, sQuery)] : [];
 
+			["pendingTable", "historyTable"].forEach(function (sId) {
+				var oTable = this.byId(sId);
+				var oBinding = oTable && oTable.getBinding("items");
+				if (oBinding) { oBinding.filter(aFilters); }
+			}, this);
+
+			this._updateCountTexts();
+		},
+
+		// So dem tren dau moi bang duoc dat luc nap du lieu nen truoc day no dung
+		// yen khi loc — loc con 1 dong ma van ghi "13 de nghi". Doc lai tu binding
+		// de con so luon khop voi so dong dang nhin thay.
+		_updateCountTexts: function () {
+			var oModel = this.getView().getModel("hist");
+			if (!oModel) { return; }
 			var oPending = this.byId("pendingTable");
-			if (oPending && oPending.getBinding("items")) {
-				oPending.getBinding("items").filter(aFilters);
-			}
 			var oHistory = this.byId("historyTable");
-			if (oHistory && oHistory.getBinding("items")) {
-				oHistory.getBinding("items").filter(aFilters);
-			}
+			var oPb = oPending && oPending.getBinding("items");
+			var oHb = oHistory && oHistory.getBinding("items");
+			if (oPb) { oModel.setProperty("/pendingCountText", oPb.getLength() + " đề nghị"); }
+			if (oHb) { oModel.setProperty("/historyCountText", oHb.getLength() + " đề nghị"); }
 		},
 
 		onItemPress: function (oEvent) {

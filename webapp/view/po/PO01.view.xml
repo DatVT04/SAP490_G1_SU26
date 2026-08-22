@@ -248,6 +248,24 @@
 								class="sapUiSmallMarginBottom"
 							/>
 
+							<!-- 22/08/2026: PO tao duoc nhung mail gui hong. Truoc day chi hien
+							     mot dong chu trong hop bao THANH CONG mau xanh roi ve dashboard —
+							     mat sach du lieu dung mail, chi con cach soan tay. Dai nay o lai
+							     tren man de sua dia chi email roi bam gui lai. Text dat tu
+							     controller (_showMailRetryStrip) vi co kem so PO. -->
+							<MessageStrip
+								id="stMailRetry"
+								text=""
+								type="Warning"
+								showIcon="true"
+								visible="false"
+								class="sapUiSmallMarginBottom"
+							>
+								<link>
+									<Link text="Gửi lại email" press=".onResendPoMail"/>
+								</link>
+							</MessageStrip>
+
 							<f:SimpleForm
 								editable="true"
 								layout="ColumnLayout"
@@ -293,6 +311,7 @@
 										id="inVendorEmail"
 										placeholder="Email nhà cung cấp sẽ tự động hiển thị tại đây"
 										editable="true"
+										change=".onVendorEmailChange"
 									/>						
 
 									<core:Title text="Giá mua (Pricing)" class="qdFormSectionTitle qdFormSectionTitlePurple"/>

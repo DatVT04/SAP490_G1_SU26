@@ -13,9 +13,74 @@ const { extractSapErrorMessage, odataEscape, sapFetchCsrfToken, sapWrite } = req
 const { sapDateOnly, sapTimestamp, sapTsToIso } = require("../lib/sap-format");
 const { notifyPurchasingNewQuote } = require("../services/notify.service");
 const { verifyRfqPortalToken } = require("../services/rfq-portal.service");
+const { maskEmail, sameEmail, verifyGoogleIdToken } = require("../lib/google-auth");
 const { itemsOfRfq, loadRfqContext, prLabelOf, promoteRfqAfterQuotation } = require("../services/rfq.service");
+const { fetchAllVendorsFromSAP } = require("../services/vendor.service");
 
 const router = express.Router();
+
+
+// ════════════════════════════════════════════════════════════════════════════
+// XAC THUC NGUOI NOP BAO GIA (23/08/2026)
+//
+// Truoc day link portal la loai "ai cam cung dung duoc": token HMAC chan duoc
+// viec doan/che link va viec nhay sang RFQ cua NCC khac, nhung KHONG chan duoc
+// nguoi thu ba cam link (vi du NCC forward mail di). Ten nguoi gui con la o
+// nhap tu do — go gi vao cung duoc, he thong khong kiem chung.
+//
+// Nay: van giu token HMAC lam lop 1 (chan doan link), them lop 2 la dang nhap
+// Google va DOI CHIEU email voi email cua chinh NCC do trong du lieu SAP. Chi
+// khi hai email trung nhau moi ghi duoc bao gia. Ai cam link ma khong dang nhap
+// duoc hop thu cua NCC thi doc duoc noi dung moi thau, nhung khong nop duoc.
+//
+// Email doi chieu lay tu ZG1_QUOTATION-VENDOR_EMAIL (anh chup luc tao RFQ —
+// dung dia chi da gui thu moi toi), rong thi lay live tu VendorSet. TUYET DOI
+// khong lay tu bat cu thu gi nguoi nop go vao.
+// ════════════════════════════════════════════════════════════════════════════
+
+/** Email chinh chu cua NCC trong 1 RFQ. Tra "" neu ca hai nguon deu trong. */
+async function vendorEmailOf(quotation) {
+	const snapshot = String((quotation && quotation.VendorEmail) || "").trim();
+	if (snapshot) { return snapshot; }
+	try {
+		const all = await fetchAllVendorsFromSAP();
+		const found = all.find((v) => String(v.VendorNo) === String(quotation.VendorNo));
+		return String((found && (found.Email || found.VendorEmail)) || "").trim();
+	} catch (error) {
+		console.error("[portal] Khong doc duoc VendorSet de lay email NCC:", extractSapErrorMessage(error));
+		return "";
+	}
+}
+
+/**
+ * Kiem tra nguoi dang thao tac co dung la chu hop thu cua NCC khong.
+ * @returns {Promise<{ok:true, email:string, name:string} | {ok:false, status:number, message:string}>}
+ */
+async function authenticateVendor(credential, quotation) {
+	const vendorEmail = await vendorEmailOf(quotation);
+	if (!vendorEmail) {
+		// Khong co email trong du lieu thi khong the doi chieu voi cai gi. Chan lai
+		// va bao Purchasing bo sung — de lot qua la mat luon y nghia cua lop nay.
+		return {
+			ok: false, status: 409,
+			message: "Hệ thống chưa có email của Quý công ty nên chưa xác thực được người gửi. "
+				+ "Vui lòng liên hệ Phòng Mua sắm QDAVY để bổ sung."
+		};
+	}
+
+	const verified = await verifyGoogleIdToken(credential);
+	if (!verified.ok) {
+		return { ok: false, status: verified.status, message: verified.message };
+	}
+	if (!sameEmail(verified.email, vendorEmail)) {
+		return {
+			ok: false, status: 403,
+			message: "Tài khoản " + verified.email + " không phải email nhận thư mời báo giá của yêu cầu này. "
+				+ "Vui lòng đăng nhập bằng đúng hộp thư đã nhận thư mời (" + maskEmail(vendorEmail) + ")."
+		};
+	}
+	return { ok: true, email: verified.email, name: verified.name };
+}
 
 
 // ── ROUTE CONG KHAI (KHONG DANG NHAP) — chi phuc vu trang quote.html ────────
@@ -65,6 +130,9 @@ router.get("/api/public/rfq/quote", async (req, res) => {
 			closed: ctx.rfq.Status === "AWARDED",
 			awardedToMe: ctx.rfq.Status === "AWARDED" && String(ctx.rfq.AwardedVendor || "") === vendorNo,
 			vendor: { VendorNo: mine.VendorNo, VendorName: mine.VendorName || "" },
+			// Chi tra dia chi DA CHE. Nguoi nhan dung thu moi thi nhin la nhan ra
+			// hop thu cua minh; nguoi duoc forward link thi khong doc duoc dia chi.
+			vendorEmailMasked: maskEmail(await vendorEmailOf(mine)),
 			// Chi mo ta + so luong. Khong co gia tri uoc tinh.
 			// itemsOfRfq: chi tra ve nhung dong THUOC RFQ NAY (ZG1_RFQ-ITEM_LINES).
 			// 1 PR nhieu dong gio co the tach thanh nhieu RFQ gui cho nhung nhom NCC
@@ -99,6 +167,49 @@ router.get("/api/public/rfq/quote", async (req, res) => {
 	}
 });
 
+/**
+ * NCC dang nhap Google de mo form. Goi truoc khi nhap lieu.
+ *
+ * Route nay KHONG ghi gi vao SAP — chi tra loi cau hoi "tai khoan nay co phai
+ * chu hop thu cua NCC khong". Ket qua o day KHONG duoc coi la giay thong hanh:
+ * luc bam gui, POST /api/public/rfq/quote van xac thuc lai tu dau, vi trinh
+ * duyet co the bi sua de bo qua buoc nay.
+ */
+router.post("/api/public/rfq/verify-vendor", async (req, res) => {
+	const body = req.body || {};
+	const rfqId = String(body.rfq || "").trim();
+	const vendorNo = String(body.v || "").trim();
+	const token = String(body.t || "").trim();
+
+	if (!rfqId || !vendorNo || !verifyRfqPortalToken(rfqId, vendorNo, token)) {
+		return res.status(403).json({ success: false, message: "Đường dẫn không hợp lệ hoặc đã hết hiệu lực." });
+	}
+	if (!process.env.SAP_HOST) {
+		return res.status(503).json({ success: false, message: "Hệ thống đang bảo trì, vui lòng thử lại sau." });
+	}
+
+	let ctx = null;
+	try {
+		ctx = await loadRfqContext(rfqId);
+	} catch (error) {
+		console.error("[POST /api/public/rfq/verify-vendor] Doc RFQ that bai:", extractSapErrorMessage(error));
+		return res.status(502).json({ success: false, message: "Không đọc được yêu cầu báo giá. Vui lòng thử lại sau ít phút." });
+	}
+	if (!ctx) {
+		return res.status(404).json({ success: false, message: "Không tìm thấy yêu cầu báo giá này." });
+	}
+	const mine = ctx.quotations.find((q) => String(q.VendorNo) === vendorNo);
+	if (!mine) {
+		return res.status(404).json({ success: false, message: "Quý công ty không nằm trong danh sách được mời báo giá của yêu cầu này." });
+	}
+
+	const auth = await authenticateVendor(body.credential, mine);
+	if (!auth.ok) {
+		return res.status(auth.status).json({ success: false, message: auth.message });
+	}
+	return res.json({ success: true, email: auth.email, name: auth.name });
+});
+
 /** NCC bam "Gửi báo giá" tren portal. */
 router.post("/api/public/rfq/quote", async (req, res) => {
 	const body = req.body || {};
@@ -116,10 +227,6 @@ router.post("/api/public/rfq/quote", async (req, res) => {
 	const price = Number(body.quotedPrice);
 	if (!isFinite(price) || price <= 0) {
 		return res.status(400).json({ success: false, message: "Vui lòng nhập tổng giá báo hợp lệ (lớn hơn 0)." });
-	}
-	const contactName = String(body.contactName || "").trim();
-	if (!contactName) {
-		return res.status(400).json({ success: false, message: "Vui lòng nhập tên người gửi báo giá." });
 	}
 	// Ma dieu khoan phai nam trong danh muc — khong nhan chuoi tu do tu ben ngoai
 	// (day la du lieu cong khai, ai cung POST duoc neu co link).
@@ -170,15 +277,28 @@ router.post("/api/public/rfq/quote", async (req, res) => {
 		return res.status(409).json({ success: false, message: "Yêu cầu báo giá này đã kết thúc (đã chọn được nhà cung cấp)." });
 	}
 
+	// XAC THUC LAI TU DAU — khong tin ket qua cua /verify-vendor. Trinh duyet la
+	// moi truong nguoi dung kiem soat: co the sua JS de bo qua man dang nhap roi
+	// POST thang vao day. Chot nay moi la chot that.
+	// Dat TRUOC moi lenh ghi: khong xac thuc duoc thi khong duoc dong vao SAP.
+	const auth = await authenticateVendor(body.credential, mine);
+	if (!auth.ok) {
+		return res.status(auth.status).json({ success: false, message: auth.message });
+	}
+
 	const daysLeft = daysUntilDeadline(ctx.rfq.Deadline);
 	const late = daysLeft != null && daysLeft < 0;
-	const contactInfo = String(body.contactInfo || "").trim();
 
 	// SourceNote/EnteredBy la field CHAR do dai co han tren ZG1_QUOTATION —
 	// cat ngan chu dong o day, vi ABAP cat cut am tham khong bao loi (da dinh
 	// 1 lan voi ZPR_DRAFT-RFQID CHAR10, xem CLAUDE.md).
-	const sourceNote = ("NCC tự gửi qua Portal " + sapDateOnly() + " — " + contactName
-		+ (contactInfo ? " (" + contactInfo + ")" : "")
+	//
+	// 23/08/2026: dau vet ghi xuong SAP lay tu EMAIL DA XAC THUC (auth.email),
+	// khong con lay o "Người gửi báo giá" nguoi nop tu go. Truoc day dong nay la
+	// loi tu khai — go ten ai vao cung duoc — nen khong dung lam bang chung duoc.
+	const contactName = auth.name || String(body.contactName || "").trim();
+	const sourceNote = ("NCC nộp qua Portal " + sapDateOnly() + " — " + contactName
+		+ " <" + auth.email + "> đã xác thực"
 		+ (late ? " [NỘP SAU HẠN]" : "")).slice(0, 100);
 
 	// ── B2: ghi bao gia — viec DUY NHAT ma NCC quan tam ─────────────────────
@@ -194,7 +314,7 @@ router.post("/api/public/rfq/quote", async (req, res) => {
 				WarrantyMonths: Number(body.warrantyMonths) || 0,
 				LegalDocsOk: body.legalDocsOk ? "X" : "",
 				QuoteStatus: "RECEIVED",
-				EnteredBy: (contactInfo || contactName).slice(0, 40),
+				EnteredBy: auth.email.slice(0, 40),
 				EnteredAt: sapTimestamp(),
 				SourceNote: sourceNote
 			},

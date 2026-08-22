@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow">
 <title>Gửi báo giá — QDAVY Global Group</title>
+<script src="https://accounts.google.com/gsi/client" async defer></script>
 <!--
 	TRANG CONG KHAI CHO NHA CUNG CAP — khong nam trong ung dung SAPUI5.
 
@@ -95,6 +96,12 @@
 	}
 	button.primary:hover { background: #0d3175; }
 	button.primary:disabled { background: var(--slate); cursor: not-allowed; }
+
+	.signin { text-align: center; padding: 6px 0 2px; }
+	.signin .gwrap { display: flex; justify-content: center; margin: 18px 0 6px; min-height: 44px; }
+	.whoami { display: flex; align-items: center; gap: 10px; background: #E9F7F0; border: 1px solid #B7E3CD;
+		border-radius: 11px; padding: 12px 14px; font-size: 14px; margin-bottom: 18px; color: #14532D; }
+	.whoami .tick { font-size: 18px; line-height: 1; }
 
 	.banner { border-radius: 11px; padding: 14px 16px; font-size: 14px; margin-bottom: 18px; }
 	.banner.warn { background: #FFF6E5; border: 1px solid #F3D8A0; color: #7A5200; }
@@ -197,6 +204,18 @@
 		</div>
 	</div>
 
+	<!-- Xac thuc nguoi nop: chi chu hop thu da nhan thu moi moi gui duoc bao gia.
+	     Dat truoc the form vi form chi hien sau khi dang nhap dung. -->
+	<div class="card" id="cardAuth" hidden>
+		<div class="pad signin">
+			<h2>XÁC NHẬN DANH TÍNH</h2>
+			<div id="authBanner"></div>
+			<p class="hint" style="font-size:14px;margin:10px 0 0" id="authIntro">—</p>
+			<div class="gwrap" id="gBtn"></div>
+			<p class="hint" style="margin:0">Chỉ hộp thư đã nhận thư mời báo giá mới gửi được báo giá cho yêu cầu này.</p>
+		</div>
+	</div>
+
 	<!-- Form nhap bao gia -->
 	<div class="card" id="cardForm" hidden>
 		<div class="pad">
@@ -241,15 +260,10 @@
 						</div>
 					</div>
 
-					<div class="field">
-						<label for="fContactName">Người gửi báo giá <span class="req">*</span></label>
-						<input type="text" id="fContactName" maxlength="60" placeholder="VD: Nguyễn Văn A" required>
-					</div>
-
-					<div class="field">
-						<label for="fContactInfo">Email hoặc điện thoại liên hệ</label>
-						<input type="text" id="fContactInfo" maxlength="60" placeholder="VD: sales@ncc.vn / 0901234567">
-					</div>
+					<!-- 23/08/2026: bo 2 o "Người gửi báo giá" va "Email liên hệ". Ca hai
+					     deu la loi TU KHAI — go ten ai vao cung duoc — nen khong dung lam
+					     bang chung ai da nop. Nay danh tinh lay tu tai khoan da dang nhap
+					     va da doi chieu voi email cua NCC trong du lieu SAP. -->
 				</div>
 
 				<div style="margin-top:22px">
@@ -280,6 +294,10 @@
 	// khi nhom dang dinh loi — NCC that khong bao gio duoc dua link co debug.
 	var DEBUG = params.get("debug") === "1";
 	var data = null;
+	// Danh tinh da xac thuc cua nguoi dang mo trang. CREDENTIAL duoc gui kem moi
+	// lan POST — server xac thuc lai tu dau chu khong tin trang nay.
+	var CREDENTIAL = null;
+	var IDENTITY = null;
 
 	var $ = function (id) { return document.getElementById(id); };
 	function show(id) { $(id).hidden = false; }
@@ -388,7 +406,37 @@
 			sel.appendChild(opt);
 		});
 
+		// Chua xac thuc thi dung o day. showForm() se duoc goi sau khi dang nhap
+		// dung hop thu cua NCC.
+		if (!IDENTITY) {
+			text("authIntro", "Để gửi báo giá cho yêu cầu " + data.rfqId + ", vui lòng đăng nhập bằng "
+				+ (data.vendorEmailMasked
+					? "chính hộp thư đã nhận thư mời: " + data.vendorEmailMasked
+					: "chính hộp thư đã nhận thư mời báo giá này") + ".");
+			show("cardAuth");
+			mountGoogleButton();
+			return;
+		}
+		showForm();
+	}
+
+	function showForm() {
+		hide("cardAuth");
+
+		var who = document.createElement("div");
+		who.className = "whoami";
+		var tick = document.createElement("span");
+		tick.className = "tick";
+		tick.textContent = "✓";
+		var txt = document.createElement("span");
+		txt.textContent = "Đang gửi với tư cách " + (IDENTITY.name ? IDENTITY.name + " — " : "") + IDENTITY.email
+			+ ". Báo giá sẽ được ghi nhận dưới địa chỉ này.";
+		who.appendChild(tick);
+		who.appendChild(txt);
+
 		var fb = $("formBanner");
+		fb.innerHTML = "";
+		fb.appendChild(who);
 		if (data.overdue) {
 			fb.appendChild(banner("warn", "Yêu cầu này đã quá hạn nộp báo giá. Quý công ty vẫn gửi được, nhưng báo giá có thể không kịp đưa vào vòng xét chọn."));
 		}
@@ -407,6 +455,76 @@
 		show("cardForm");
 	}
 
+	// ── DANG NHAP GOOGLE ────────────────────────────────────────────────
+	// Dung Google Identity Services san co cua ung dung chinh (cung
+	// GOOGLE_CLIENT_ID, lay qua /api/config) — khong them he thong tai khoan
+	// rieng cho NCC, va NCC khong phai dat mat khau moi.
+	var GOOGLE_CLIENT_ID = null;
+	var gMounted = false;
+	var gTries = 0;
+
+	function authFail(msg) {
+		var ab = $("authBanner");
+		ab.innerHTML = "";
+		ab.appendChild(banner("err", msg));
+	}
+
+	function mountGoogleButton() {
+		if (gMounted) { return; }
+		if (!GOOGLE_CLIENT_ID) {
+			authFail("Hệ thống đăng nhập chưa sẵn sàng. Vui lòng tải lại trang, hoặc trả lời trực tiếp email mời báo giá.");
+			return;
+		}
+		// Thu vien GIS nap bang async nen co the chua co luc render — cho roi thu lai.
+		// Co gioi han: mang cua NCC co the chan accounts.google.com, cho vo han thi
+		// ho ngoi nhin o trong khong hieu chuyen gi.
+		if (!window.google || !google.accounts || !google.accounts.id) {
+			if (++gTries > 40) {
+				authFail("Không tải được công cụ đăng nhập của Google. Vui lòng kiểm tra kết nối mạng "
+					+ "rồi tải lại trang, hoặc trả lời trực tiếp email mời báo giá — Phòng Mua sắm sẽ nhập giúp.");
+				return;
+			}
+			setTimeout(mountGoogleButton, 300);
+			return;
+		}
+		gMounted = true;
+		google.accounts.id.initialize({
+			client_id: GOOGLE_CLIENT_ID,
+			callback: onGoogleCredential
+		});
+		google.accounts.id.renderButton($("gBtn"), {
+			theme: "outline", size: "large", shape: "pill",
+			text: "signin_with", locale: "vi"
+		});
+	}
+
+	function onGoogleCredential(resp) {
+		var cred = resp && resp.credential;
+		if (!cred) { authFail("Không lấy được thông tin đăng nhập. Vui lòng thử lại."); return; }
+		$("authBanner").innerHTML = "";
+
+		fetch("/api/public/rfq/verify-vendor", {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({ rfq: RFQ, v: VENDOR, t: TOKEN, credential: cred })
+		})
+			.then(function (r) { return r.json().then(function (b) { return { ok: r.ok, body: b }; }); })
+			.then(function (res) {
+				if (!res.body || !res.body.success) {
+					// Dang nhap sai hop thu: cho dang nhap lai bang tai khoan khac.
+					google.accounts.id.disableAutoSelect();
+					authFail((res.body && res.body.message) || "Không xác thực được tài khoản.");
+					return;
+				}
+				CREDENTIAL = cred;
+				IDENTITY = { email: res.body.email, name: res.body.name || "" };
+				showForm();
+			})
+			.catch(function () {
+				authFail("Không kết nối được hệ thống. Vui lòng thử lại sau ít phút.");
+			});
+	}
+
 	function updatePreview() {
 		var v = Number($("fPrice").value);
 		$("pricePreview").textContent = (isFinite(v) && v > 0) ? money(v) + " VND" : "";
@@ -415,18 +533,15 @@
 	function submit(e) {
 		e.preventDefault();
 		var price = Number($("fPrice").value);
-		var contactName = $("fContactName").value.trim();
 
 		var fb = $("formBanner");
-		fb.innerHTML = "";
 		if (!isFinite(price) || price <= 0) {
 			fb.appendChild(banner("err", "Vui lòng nhập tổng giá báo (lớn hơn 0)."));
 			$("fPrice").focus();
 			return;
 		}
-		if (!contactName) {
-			fb.appendChild(banner("err", "Vui lòng nhập tên người gửi báo giá."));
-			$("fContactName").focus();
+		if (!CREDENTIAL) {
+			fb.appendChild(banner("err", "Phiên đăng nhập đã kết thúc. Vui lòng đăng nhập lại để gửi báo giá."));
 			return;
 		}
 
@@ -444,8 +559,8 @@
 				warrantyMonths: Number($("fWarranty").value) || 0,
 				paymentTerms: $("fTerms").value || "",
 				legalDocsOk: $("fLegal").checked,
-				contactName: contactName,
-				contactInfo: $("fContactInfo").value.trim(),
+				// Server xac thuc LAI tu dau — day khong phai giay thong hanh.
+				credential: CREDENTIAL,
 				debug: DEBUG ? "1" : ""
 			})
 		})
@@ -468,6 +583,18 @@
 			.catch(function (err) {
 				btn.disabled = false;
 				btn.textContent = data && data.submitted ? "Cập nhật báo giá" : "Gửi báo giá";
+				// ID token cua Google chi song khoang 1 tieng. Ngoi mo form lau roi moi
+				// bam gui thi server tu choi — dua ve buoc dang nhap thay vi bao mot cau
+				// ky thuat ma NCC khong biet phai lam gi.
+				if (/đăng nhập|hết hạn|không hợp lệ/i.test(err.message || "")) {
+					CREDENTIAL = null; IDENTITY = null; gMounted = false;
+					hide("cardForm");
+					show("cardAuth");
+					authFail(err.message + " Vui lòng đăng nhập lại — số liệu vừa nhập vẫn còn.");
+					mountGoogleButton();
+					window.scrollTo(0, 0);
+					return;
+				}
 				fb.appendChild(banner("err", err.message || "Không gửi được báo giá. Vui lòng thử lại."));
 			});
 	}
@@ -480,6 +607,16 @@
 
 	$("fPrice").addEventListener("input", updatePreview);
 	$("quoteForm").addEventListener("submit", submit);
+
+	// Lay Client ID truoc (khong chan): trang van tai duoc noi dung RFQ ke ca khi
+	// /api/config loi — chi rieng nut dang nhap la khong hien.
+	fetch("/api/config")
+		.then(function (r) { return r.json(); })
+		.then(function (cfg) {
+			GOOGLE_CLIENT_ID = (cfg && cfg.googleClientId) || null;
+			if (data && !IDENTITY) { mountGoogleButton(); }
+		})
+		.catch(function () { /* mountGoogleButton se bao loi ro rang */ });
 
 	fetch("/api/public/rfq/quote?rfq=" + encodeURIComponent(RFQ)
 		+ "&v=" + encodeURIComponent(VENDOR)

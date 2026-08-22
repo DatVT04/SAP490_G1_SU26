@@ -818,6 +818,135 @@ sap.ui.define([
 			return /^(0\d{9}|\+84\d{9})$/.test(sDigitsOnly);
 		},
 
+		// Kiem tra dinh dang email. Giu GIONG HET ban o backend
+		// (src/services/po-mail.service.js -> isValidEmail) de hai ben khong bao
+		// lech nhau: FE cho qua ma BE chan thi nguoi dung khong hieu chuyen gi.
+		// Chi bat loi go nham thay ro (thieu @, thieu ten mien, thieu duoi) —
+		// khong regex nao xac nhan duoc hop thu that su ton tai.
+		// ── EMAIL DON HANG GUI HONG ─────────────────────────────────────────
+		//
+		// Tao PO va gui mail la HAI viec doc lap: PO da ghi vao SAP thi khong the
+		// huy chi vi Gmail loi, nen backend co tinh KHONG cho loi mail lam hong ket
+		// qua tao PO — no tra ve co emailSent. Viec cua man hinh la noi that ro:
+		// chung tu an toan, chi rieng email chua di, va cho gui lai ngay tai day.
+		_warnMailNotSent: function (sPoNum, oPayload, sGroupInfo, fnDone) {
+			var that = this;
+			var sTo = String((oPayload && oPayload.vendorEmail) || "").trim();
+			MessageBox.warning(
+				"Đơn hàng " + sPoNum + " đã được tạo trên SAP — phần này không bị ảnh hưởng.\n\n"
+					+ "Chưa gửi được email đơn hàng tới " + (sTo || "nhà cung cấp") + ".\n\n"
+					+ "Bấm Gửi lại email để thử lại ngay, hoặc Để sau nếu muốn sửa địa chỉ email "
+					+ "trong ô \"Email gửi thông báo\" trước." + sGroupInfo,
+				{
+					title: "Chưa gửi được email cho nhà cung cấp",
+					actions: ["Gửi lại email", "Để sau"],
+					emphasizedAction: "Gửi lại email",
+					onClose: function (sAction) {
+						if (sAction === "Gửi lại email") {
+							that._resendPoMail(sPoNum, oPayload, sGroupInfo, fnDone);
+							return;
+						}
+						// "De sau": KHONG roi man hinh. Giu lai payload va hien dai canh bao
+						// ngay tren o email de nguoi dung sua dia chi roi bam gui lai — di ve
+						// dashboard la mat sach du lieu dung mail, chi con cach soan tay.
+						that._showMailRetryStrip(sPoNum, oPayload, sGroupInfo, fnDone);
+					}
+				}
+			);
+		},
+
+		_showMailRetryStrip: function (sPoNum, oPayload, sGroupInfo, fnDone) {
+			this._pendingMail = { poNumber: sPoNum, payload: oPayload, groupInfo: sGroupInfo, done: fnDone };
+			var oStrip = this.getView().byId("stMailRetry");
+			if (!oStrip) { return; }
+			oStrip.setText("Đơn hàng " + sPoNum + " đã tạo trên SAP nhưng email cho nhà cung cấp chưa gửi được. "
+				+ "Sửa lại ô Email bên dưới nếu cần, rồi bấm:");
+			oStrip.setVisible(true);
+		},
+
+		/** Nut "Gửi lại email" tren dai canh bao. */
+		onResendPoMail: function () {
+			var oPending = this._pendingMail;
+			if (!oPending) { return; }
+			this._resendPoMail(oPending.poNumber, oPending.payload, oPending.groupInfo, oPending.done);
+		},
+
+		// Gui lai KHONG dung toi SAP — chi dung lai dung noi dung mail tu payload cu
+		// (co lay dia chi email moi nhat tren man hinh) va gui. Bam bao nhieu lan cung
+		// khong the sinh them PO.
+		_resendPoMail: function (sPoNum, oPayload, sGroupInfo, fnDone) {
+			var that = this;
+			var oView = this.getView();
+			var oEmailIn = oView.byId("inVendorEmail");
+			// Uu tien dia chi dang nam tren man hinh: nguoi dung vua sua no xong.
+			var sEmail = String((oEmailIn && oEmailIn.getValue()) || oPayload.vendorEmail || "").trim();
+
+			if (!this._isValidEmail(sEmail)) {
+				if (oEmailIn) {
+					oEmailIn.setValueState("Error");
+					oEmailIn.setValueStateText("Email không hợp lệ. Ví dụ: sales@congtyabc.com");
+					oEmailIn.focus();
+				}
+				MessageBox.error("Email nhà cung cấp không hợp lệ nên chưa gửi lại được.\n\n"
+					+ "Vui lòng sửa ô \"Email gửi thông báo\" rồi bấm Gửi lại email. Ví dụ: sales@congtyabc.com");
+				that._showMailRetryStrip(sPoNum, oPayload, sGroupInfo, fnDone);
+				return;
+			}
+
+			var oBody = Object.assign({}, oPayload, { poNumber: sPoNum, vendorEmail: sEmail });
+			oView.setBusy(true);
+
+			fetch(BACKEND + "/api/po/resend-mail", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify(oBody)
+			})
+				.then(function (r) { return r.json(); })
+				.then(function (res) {
+					oView.setBusy(false);
+					if (res && res.success) {
+						that._pendingMail = null;
+						var oStrip = oView.byId("stMailRetry");
+						if (oStrip) { oStrip.setVisible(false); }
+						MessageBox.success("Đã gửi email đơn hàng " + sPoNum + " tới " + sEmail + "." + (sGroupInfo || ""),
+							{ onClose: fnDone });
+						return;
+					}
+					// Van hong: giu nguyen dai canh bao de con bam lai duoc, dung day ve
+					// dashboard — di roi la mat du lieu dung mail.
+					MessageBox.error("Vẫn chưa gửi được email cho nhà cung cấp.\n\n"
+						+ ((res && res.message) || "Máy chủ gửi mail không phản hồi.")
+						+ "\n\nĐơn hàng " + sPoNum + " vẫn nguyên trên SAP. Bạn có thể sửa email rồi bấm Gửi lại email.");
+					that._showMailRetryStrip(sPoNum, oPayload, sGroupInfo, fnDone);
+				})
+				.catch(function () {
+					oView.setBusy(false);
+					MessageBox.error("Không thể kết nối tới máy chủ để gửi lại email.\n\n"
+						+ "Đơn hàng " + sPoNum + " vẫn nguyên trên SAP.");
+					that._showMailRetryStrip(sPoNum, oPayload, sGroupInfo, fnDone);
+				});
+		},
+
+		_isValidEmail: function (sEmail) {
+			var s = String(sEmail === null || sEmail === undefined ? "" : sEmail).trim();
+			if (!s || s.length > 254) { return false; }
+			return /^[^\s@,;]+@[^\s@,;]+\.[A-Za-z]{2,}$/.test(s);
+		},
+
+		// Bao sai NGAY LUC GO thay vi doi den luc bam "Tao PO" — email hong la
+		// truong hop dat nhat man nay, vi PO tao roi thi khong huy lai duoc.
+		onVendorEmailChange: function (oEvent) {
+			var oInput = oEvent.getSource();
+			var sValue = oEvent.getParameter("value");
+			if (!String(sValue || "").trim() || this._isValidEmail(sValue)) {
+				oInput.setValueState("None");
+				oInput.setValueStateText("");
+				return;
+			}
+			oInput.setValueState("Error");
+			oInput.setValueStateText("Email không hợp lệ. Ví dụ: sales@congtyabc.com");
+		},
+
 		// ── 4b. VALIDATE SỐ ĐIỆN THOẠI (LIVE) ──
 		onPhoneChange: function (oEvent) {
 			var oInput = oEvent.getSource();
@@ -943,6 +1072,17 @@ sap.ui.define([
 			if (!sDeliveryDate) { MessageBox.error("Vui lòng chọn Ngày nhận hàng dự kiến."); return; }
 			if (!sPaymentTerms) { MessageBox.error("Vui lòng chọn Điều khoản thanh toán."); return; }
 			if (!sVendorEmail || !sVendorEmail.trim()) { MessageBox.error("Vui lòng nhập Email Nhà cung cấp."); return; }
+			// 22/08/2026: truoc day chi chan o RONG. Go nham "abc@gmial" van tao PO
+			// tren SAP roi mail moi hong — ma PO thi khong xoa lai duoc trong ung dung.
+			if (!this._isValidEmail(sVendorEmail)) {
+				var oEmailIn = oView.byId("inVendorEmail");
+				oEmailIn.setValueState("Error");
+				oEmailIn.setValueStateText("Email không hợp lệ. Ví dụ: sales@congtyabc.com");
+				oEmailIn.focus();
+				MessageBox.error("Email nhà cung cấp không hợp lệ nên chưa tạo đơn hàng.\n\n"
+					+ "Vui lòng sửa lại ô \"Email gửi thông báo\" rồi bấm tạo lại. Ví dụ: sales@congtyabc.com");
+				return;
+			}
 
 			// oModel phai khai bao TRUOC khoi kiem tra don gia ben duoi. Truoc day dong
 			// `var oModel = ...` nam sau khoi do: `var` bi hoisted nen oModel la undefined
@@ -1026,11 +1166,6 @@ sap.ui.define([
 					oView.setBusy(false);
 					if (res && res.success) {
 						var sPoNum = res.poNumber || (res.po && res.po.PoNumber) || "PO_SUCCESS";
-						// 21/08/2026: de nghi da duyet tu truoc (buoc 10-11), nen tao PO xong
-						// la gui mail cho NCC ngay — khong con buoc release rieng.
-						var sMailInfo = res.emailSent
-							? "\nĐã gửi email đơn hàng cho nhà cung cấp."
-							: "\nLưu ý: chưa gửi được email cho nhà cung cấp. Vui lòng kiểm tra email trong dữ liệu chủ rồi gửi thủ công.";
 
 						// PR tach nhieu nhom: tao xong nhom nay van con nhom khac chua co don
 						// hang. Khong roi man hinh nua ma tai lai danh sach de lam tiep nhom sau —
@@ -1043,18 +1178,31 @@ sap.ui.define([
 								+ (bMoreGroups ? " Màn hình sẽ quay lại để bạn tạo đơn cho nhóm còn lại." : "")
 							: "";
 
-						MessageBox.success("Đã tạo đơn hàng trên SAP.\n\nMã đơn hàng: " + sPoNum + sMailInfo + sGroupInfo, {
-							onClose: function () {
-								if (bMoreGroups) {
-									var sKeep = this._currentPR && this._currentPR.PrNumber;
-									this._reselectPrNumber = sKeep;
-									this._loadApprovedPRs();
-									return;
-								}
-								this._currentPR = null;
-								this.getOwnerComponent().getRouter().navTo("dashboard");
-							}.bind(this)
-						});
+						var fnDone = function () {
+							if (bMoreGroups) {
+								this._reselectPrNumber = this._currentPR && this._currentPR.PrNumber;
+								this._loadApprovedPRs();
+								return;
+							}
+							this._currentPR = null;
+							this.getOwnerComponent().getRouter().navTo("dashboard");
+						}.bind(this);
+
+						// 21/08/2026: de nghi da duyet tu truoc (buoc 10-11), nen tao PO xong
+						// la gui mail cho NCC ngay — khong con buoc release rieng.
+						//
+						// 22/08/2026: TACH HAI DUONG. Truoc day mail hong van hien hop
+						// MessageBox.success mau xanh, cau canh bao bi nhet lam dong cuoi —
+						// bam OK theo phan xa la troi mat, khong ai nho phai gui lai.
+						if (res.emailSent) {
+							MessageBox.success(
+								"Đã tạo đơn hàng trên SAP.\n\nMã đơn hàng: " + sPoNum
+									+ "\nĐã gửi email đơn hàng cho nhà cung cấp." + sGroupInfo,
+								{ onClose: fnDone }
+							);
+						} else {
+							this._warnMailNotSent(sPoNum, oPayload, sGroupInfo, fnDone);
+						}
 					} else {
 						var sRaw = (res && res.message) || "";
 

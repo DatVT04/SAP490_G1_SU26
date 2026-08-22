@@ -256,6 +256,23 @@ function buildPoEmail(poNumber, data) {
 	return { subject: subject, html: html, text: text };
 }
 
+/**
+ * Kiem tra dinh dang dia chi email.
+ *
+ * 22/08/2026: truoc day ca FE lan BE chi kiem tra "khong rong". Go nham
+ * "abc@gmial" van lot qua -> PO duoc tao tren SAP roi mail moi hong, ma PO thi
+ * khong xoa lai duoc trong ung dung. Nay chan NGAY TU DAU, truoc khi goi SAP.
+ *
+ * Co tinh de lo: chi bat loi go nham thay ro (thieu @, thieu ten mien, thieu
+ * duoi). Khong co regex nao xac nhan duoc hop thu that su ton tai — viec do de
+ * cho may chu mail tra loi.
+ */
+function isValidEmail(value) {
+	const s = String(value === null || value === undefined ? "" : value).trim();
+	if (!s || s.length > 254) { return false; }
+	return /^[^\s@,;]+@[^\s@,;]+\.[A-Za-z]{2,}$/.test(s);
+}
+
 async function sendPOEmailToVendor(vendorEmail, poNumber, data) {
 	if (!vendorEmail) {
 		return false;
@@ -292,5 +309,6 @@ async function sendPOEmailToVendor(vendorEmail, poNumber, data) {
 }
 module.exports = {
 	buildPoEmail,
+	isValidEmail,
 	sendPOEmailToVendor,
 };
