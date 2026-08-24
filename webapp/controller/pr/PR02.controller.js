@@ -183,7 +183,7 @@ sap.ui.define([
 			if (nThreshold != null) {
 				s += " · ngân sách " + this._money(nThreshold) + " VND";
 			} else {
-				s += " · chưa đặt ngưỡng ngân sách";
+				s += " · chưa đặt hạn mức ngân sách";
 			}
 			return s;
 		},
@@ -199,7 +199,7 @@ sap.ui.define([
 
 		formatBudgetAfter: function (nThreshold, nRemainingAfter) {
 			if (nThreshold == null) {
-				return "Chưa đặt ngưỡng cho bộ phận này — không kiểm soát được ngân sách";
+				return "Chưa đặt hạn mức cho bộ phận này — không kiểm soát được ngân sách";
 			}
 			if (nRemainingAfter < 0) {
 				return "Duyệt đề nghị này sẽ vượt ngân sách " + this._money(Math.abs(nRemainingAfter)) + " VND";

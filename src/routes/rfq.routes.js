@@ -747,7 +747,7 @@ router.post("/api/rfq/:id/award", async (req, res) => {
 				"Đề nghị " + prRecord.PRId + " đã chốt nhà cung cấp — giá "
 				+ Number(prFinalValue).toLocaleString("vi-VN") + " " + finalCurrency + groupNote
 				+ ", đang chờ bạn phê duyệt."
-				+ (recalculatedFlags.needsProcurementHeadReview ? " Lưu ý: vượt ngưỡng IO — sau CFO sẽ cần CEO duyệt." : "")
+				+ (recalculatedFlags.needsProcurementHeadReview ? " Lưu ý: vượt hạn mức ngân sách — sau khi CFO duyệt sẽ cần thêm CEO duyệt." : "")
 			);
 		} else {
 			console.error(`[POST /api/rfq/${id}/award] Khong tim thay PR tuong ung tren SAP de cap nhat trang thai.`);

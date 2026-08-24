@@ -12,7 +12,7 @@ const { daysUntilDeadline } = require("../lib/html");
 const { extractSapErrorMessage, sapRead } = require("../lib/sap-client");
 const { sendRfqInviteEmails } = require("../services/rfq-mail.service");
 const { appBaseUrl } = require("../services/rfq-portal.service");
-const { loadRfqContext, prLabelOf } = require("../services/rfq.service");
+const { itemsOfRfq, loadRfqContext, prLabelOf } = require("../services/rfq.service");
 
 const router = express.Router();
 
@@ -56,7 +56,10 @@ router.get("/api/cron/rfq-reminders", async (req, res) => {
 					quotations: pending,
 					prLabel: prLabelOf(ctx.rfq, ctx.pr),
 					deadline: ctx.rfq.Deadline,
-					items: (ctx.pr && ctx.pr.items) || [],
+					// CHI dong thuoc RFQ nay — giong het thu moi lan dau va nut nhac tay
+					// (BUG sua 24/08/2026: ban cu gui ca ro hang cua PR, NCC cua nhom nay
+					// nhin thay ca dong dang hoi gia o nhom NCC khac).
+					items: itemsOfRfq(ctx.rfq, (ctx.pr && ctx.pr.items) || []),
 					baseUrl: appBaseUrl(req),
 					buyerEmail: process.env.EMAIL_USER,
 					isReminder: true

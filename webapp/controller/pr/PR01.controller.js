@@ -856,9 +856,9 @@ sap.ui.define([
 					var iItemCount = (oApproval.items && oApproval.items.length) || 0;
 					var aWarnings = [];
 					if (oApproval.needsProcurementHeadReview) {
-						aWarnings.push("Dự kiến vượt ngưỡng IO — đơn hàng (PO) sẽ cần CEO duyệt.");
+						aWarnings.push("Dự kiến vượt hạn mức ngân sách — đề nghị sẽ cần CFO duyệt trước, rồi CEO duyệt thêm.");
 					} else if (oApproval.needsLegalReview) {
-						aWarnings.push("Giá trị lớn — CFO sẽ xem kỹ khi duyệt đơn hàng.");
+						aWarnings.push("Giá trị lớn — CFO sẽ xem xét kỹ trước khi duyệt.");
 					}
 					var sMsg = "✓ Đã gửi đề nghị " + sPrNumber
 						+ (bIsResubmit ? " (bản gửi lại)" : "") + "\n\n"

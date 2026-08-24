@@ -214,7 +214,7 @@ sap.ui.define([
 					if (oResult.escalated) {
 						MessageBox.information(
 							"Đề nghị " + oPR.PRId + " đã được chuyển lên CEO phê duyệt.\n"
-							+ (oResult.reason || "Giá trị vượt ngưỡng phê duyệt của CFO.")
+							+ (oResult.reason || "Tổng tiền vượt hạn mức ngân sách nên cần thêm CEO duyệt.")
 							+ "\nChưa có đơn hàng nào được tạo.",
 							{ title: "Đã chuyển CEO" }
 						);

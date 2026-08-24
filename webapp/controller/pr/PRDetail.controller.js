@@ -17,7 +17,7 @@ sap.ui.define([
 		QUOTATIONS_RECEIVED: "Đã nhận báo giá, chờ Phòng Mua sắm chốt nhà cung cấp",
 		AWARDED: "Đã chốt nhà cung cấp",
 		PENDING_CFO: "Đã chốt nhà cung cấp — chờ CFO phê duyệt",
-		PENDING_CEO: "Vượt ngưỡng IO — chờ CEO phê duyệt",
+		PENDING_CEO: "Vượt hạn mức ngân sách — chờ CEO phê duyệt",
 		APPROVED: "Đã phê duyệt — chờ tạo đơn hàng",
 		REJECTED: "Bị từ chối — có thể lập đề nghị mới",
 		// 2 trang thai cu (truoc 18/08/2026) — chi de hien ban ghi cu, khong sinh moi.
@@ -273,7 +273,7 @@ sap.ui.define([
 			return { text: "Đã chốt nhà cung cấp và có giá thực tế — đang chờ CFO phê duyệt. Chưa có đơn hàng nào được tạo.", type: "Warning" };
 		}
 		if (st === "PENDING_CEO") {
-			return { text: "Giá trị vượt ngưỡng ngân sách Internal Order — đang chờ CEO phê duyệt.", type: "Warning" };
+			return { text: "Tổng tiền vượt hạn mức ngân sách — đang chờ CEO phê duyệt.", type: "Warning" };
 		}
 		if (st === "APPROVED" || st === "OPENED" || st === "OPEN") {
 			return {

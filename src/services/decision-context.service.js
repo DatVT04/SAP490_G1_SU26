@@ -31,9 +31,13 @@ const { fetchPrDraftList } = require("./pr.service");
  * REJECTED / PO_REJECTED da chet nen tra lai ngan sach. PO_RELEASED van tinh vi
  * do la tien da thuc su cam ket voi NCC.
  */
+// BUG sua 24/08/2026: thieu PO_CREATED — trang thai KET THUC hien hanh tu 21/08
+// (PO_RELEASED chi con tren ban ghi cu). Thieu no thi de nghi vua thanh don hang
+// — tien da cam ket that su voi NCC — lai bien mat khoi "da cam ket", ngan sach
+// con lai hien cho Purchasing tu nhien phinh nguoc len sau moi lan tao PO.
 const COMMITTED_STATUSES = [
 	"PENDING_PURCHASING", "PENDING_RFQ", "RFQ_SENT", "QUOTATIONS_RECEIVED",
-	"AWARDED", "PENDING_CFO", "PENDING_CEO", "PO_RELEASED"
+	"AWARDED", "PENDING_CFO", "PENDING_CEO", "PO_CREATED", "PO_RELEASED"
 ];
 
 /** Trang thai coi la "de nghi con song" — dung cho canh bao mua trung. */

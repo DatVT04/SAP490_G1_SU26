@@ -27,6 +27,12 @@ router.post("/api/po/create", async (req, res) => {
 		vendorNo,
 		vendorEmail, // 👈 Email do người dùng tự nhập trên View
 		prNumber,
+		// GOM NHIEU DE NGHI VAO 1 DON HANG (23/08/2026).
+		// `sources` = [{ prNumber, rfqId }, ...] — moi phan tu la mot NHOM da chot
+		// NCC. Truyen theo CAP chu khong phai hai mang song song (prNumbers[] +
+		// rfqIds[]) de khong bao gio co chuyen lech chi so giua hai mang.
+		// Bo trong = don hang cua 1 de nghi, y het hanh vi cu.
+		sources,
 		// Ma RFQ (nhom) ma don hang nay thuoc ve. 1 PR tach nhieu nhom -> nhieu PO;
 		// can biet PO vua tao thuoc nhom nao de danh dau dung nhom do da xong.
 		// Bo trong = PR khong di qua RFQ hoac chi co 1 nhom (hanh vi cu).
@@ -52,6 +58,58 @@ router.post("/api/po/create", async (req, res) => {
 
 	if (!vendorNo || !Array.isArray(items) || items.length === 0) {
 		return res.status(400).json({ success: false, message: "Thiếu thông tin Nhà cung cấp hoặc danh sách vật tư." });
+	}
+
+	// Quy ve MOT danh sach nguon duy nhat de phan con lai cua route khong phai
+	// biet don hang nay gom 1 hay nhieu de nghi.
+	const poSources = (Array.isArray(sources) && sources.length
+		? sources
+		: [{ prNumber: prNumber, rfqId: rfqId }]
+	).map(function (src) {
+		return {
+			prNumber: String((src && src.prNumber) || "").trim(),
+			rfqId: String((src && src.rfqId) || "").trim()
+		};
+	}).filter(function (src) { return !!src.prNumber; });
+
+	if (poSources.length === 0) {
+		return res.status(400).json({ success: false, message: "Thiếu mã đề nghị mua sắm." });
+	}
+
+	// Cung mot de nghi gui len hai lan (loi phia FE) se lam khoi cap nhat trang
+	// thai chay hai luot tren cung ban ghi — chan som cho de tim.
+	const seenPr = {};
+	for (const src of poSources) {
+		const k = src.prNumber + "|" + src.rfqId;
+		if (seenPr[k]) {
+			return res.status(400).json({
+				success: false,
+				message: "Đề nghị " + src.prNumber + " bị gửi trùng trong cùng một đơn hàng."
+			});
+		}
+		seenPr[k] = true;
+	}
+
+	/** "10004409" -> "0010004409". Dung chung cho moi cho doi chieu so PR. */
+	function normalizePrNo(value) {
+		const v = String(value == null ? "" : value).trim();
+		return /^\d+$/.test(v) ? v.padStart(10, "0") : v;
+	}
+
+	// MOI dong hang phai thuoc mot trong cac de nghi o tren. Thieu chot nay thi goi
+	// thang API co the nhet dong cua mot de nghi CHUA DUOC DUYET vao don hang —
+	// vong kiem trang thai ben duoi chi soat `poSources` chu khong soat tung dong.
+	const allowedPr = {};
+	poSources.forEach(function (src) { allowedPr[normalizePrNo(src.prNumber)] = true; });
+	for (let i = 0; i < items.length; i++) {
+		const linePr = normalizePrNo(items[i].preqNo || poSources[0].prNumber);
+		if (!allowedPr[linePr]) {
+			return res.status(400).json({
+				success: false,
+				message: "Dòng " + (i + 1) + " thuộc đề nghị " + linePr
+					+ " — đề nghị này không nằm trong danh sách được gộp vào đơn hàng."
+			});
+		}
 	}
 
 	// Chan email sai dinh dang TRUOC khi goi SAP. Tao PO la buoc khong hoan tac
@@ -84,17 +142,21 @@ router.post("/api/po/create", async (req, res) => {
 	// (buoc 10-11 dung truoc buoc 12). Chan o backend chu khong chi an nut tren
 	// FE: goi thang API bang Postman van phai di qua cua duyet.
 	try {
-		const prCheck = await fetchPrDraftById(prNumber);
-		if (!prCheck) {
-			return res.status(404).json({ success: false, message: "Không tìm thấy đề nghị mua sắm " + prNumber + "." });
-		}
-		const prStatus = String(prCheck.Status || "").toUpperCase();
-		if (prStatus !== "APPROVED") {
-			return res.status(400).json({
-				success: false,
-				message: "Đề nghị " + prNumber + " chưa được phê duyệt (trạng thái hiện tại: " + prStatus
-					+ "). Đơn hàng chỉ được tạo sau khi CFO/CEO duyệt."
-			});
+		// Gom nhieu de nghi thi TUNG de nghi deu phai da duyet — chi can mot cai
+		// chua duyet la ca don hang bi tu choi, khong tao mot phan.
+		for (const src of poSources) {
+			const prCheck = await fetchPrDraftById(src.prNumber);
+			if (!prCheck) {
+				return res.status(404).json({ success: false, message: "Không tìm thấy đề nghị mua sắm " + src.prNumber + "." });
+			}
+			const prStatus = String(prCheck.Status || "").toUpperCase();
+			if (prStatus !== "APPROVED") {
+				return res.status(400).json({
+					success: false,
+					message: "Đề nghị " + src.prNumber + " chưa được phê duyệt (trạng thái hiện tại: " + prStatus
+						+ "). Đơn hàng chỉ được tạo sau khi CFO/CEO duyệt."
+				});
+			}
 		}
 	} catch (error) {
 		const message = extractSapErrorMessage(error);
@@ -111,26 +173,31 @@ router.post("/api/po/create", async (req, res) => {
 	// FE (PO-01) da khoa o dropdown, nhung khong tin FE — goi thang API bang Postman
 	// van tao duoc PO. Bo qua khi khong co rfqId: PR cu / PR khong di qua RFQ giu
 	// nguyen hanh vi cu.
-	if (rfqId) {
-		try {
-			const rfqResp = await sapRead(`RfqSet('${odataEscape(String(rfqId))}')`);
+	//
+	// 23/08/2026: chay cho TUNG nhom duoc gom. Day cung chinh la dieu kien khien
+	// viec gom hop le: mot don hang chi co MOT o LIFNR, nen moi nhom gom vao deu
+	// phai da chot dung NCC nay. Chot nay lam viec do o phia server.
+	try {
+		const sentRaw = String(vendorNo || "").trim();
+		const sent = /^\d+$/.test(sentRaw) ? sentRaw.padStart(10, "0") : sentRaw;
+		for (const src of poSources) {
+			if (!src.rfqId) { continue; }
+			const rfqResp = await sapRead(`RfqSet('${odataEscape(String(src.rfqId))}')`);
 			const rfqHead = (rfqResp.data && rfqResp.data.d) || null;
 			const awardedRaw = rfqHead ? String(rfqHead.AwardedVendor || "").trim() : "";
 			const awarded = /^\d+$/.test(awardedRaw) ? awardedRaw.padStart(10, "0") : awardedRaw;
-			const sentRaw = String(vendorNo || "").trim();
-			const sent = /^\d+$/.test(sentRaw) ? sentRaw.padStart(10, "0") : sentRaw;
 			if (awarded && awarded !== sent) {
 				return res.status(400).json({
 					success: false,
 					message: "Nhà cung cấp trên đơn hàng (" + sent + ") khác nhà cung cấp đã trúng thầu ở "
-						+ rfqId + " (" + awarded + "). Muốn đổi nhà cung cấp thì phải quay lại bước báo giá để chốt lại."
+						+ src.rfqId + " (" + awarded + "). Muốn đổi nhà cung cấp thì phải quay lại bước báo giá để chốt lại."
 				});
 			}
-		} catch (error) {
-			const message = extractSapErrorMessage(error);
-			console.error("[POST /api/po/create] Doc RfqSet de kiem tra NCC trung thau THAT BAI:", message);
-			return res.status(502).json({ success: false, message });
 		}
+	} catch (error) {
+		const message = extractSapErrorMessage(error);
+		console.error("[POST /api/po/create] Doc RfqSet de kiem tra NCC trung thau THAT BAI:", message);
+		return res.status(502).json({ success: false, message });
 	}
 
 	// Trường hợp kết nối SAP OData thật
@@ -149,7 +216,15 @@ router.post("/api/po/create", async (req, res) => {
 		// dung so dong (BNFPO). Khong tin so dong FE gui len: draft luu 00001/00002...
 		// nhung so dong that tren PR SAP do BAPI danh, co the khac. Neu vi ly do nao do
 		// khong doc duoc PR that thi moi fallback ve so dong FE gui (giu hanh vi cu).
-		const realPrItems = await fetchPRItemsFromSAP(prNumber);
+		// Doc dong EBAN RIENG cho tung de nghi. TUYET DOI khong gop chung vao mot
+		// mang: hai de nghi khac nhau deu co dong "00001", tra chung mot mang thi
+		// dong cua de nghi A se khop nham vao de nghi B — don hang tham chieu sai
+		// dong PR, va dong that bi "an" mat nen lan sau SAP bao "PR item da chuyen
+		// thanh PO" cho mot dong chua he mua.
+		const realItemsByPr = {};
+		for (const src of poSources) {
+			realItemsByPr[normalizePrNo(src.prNumber)] = await fetchPRItemsFromSAP(src.prNumber);
+		}
 
 		// TRA DONG EBAN THEO SO DONG, KHONG THEO VI TRI TRONG MANG.
 		//
@@ -164,16 +239,22 @@ router.post("/api/po/create", async (req, res) => {
 			if (!s) { return ""; }
 			return /^\d+$/.test(s) ? s.padStart(5, "0") : s;
 		}
-		function realPreqItemFor(requestedItem, idx) {
+		// Tra theo CAP (so de nghi, so dong) — khong phai chi theo so dong.
+		function realPreqItemFor(prNo, requestedItem, idx) {
+			const rows = realItemsByPr[normalizePrNo(prNo)] || [];
 			const wanted = normalizeItemNo(requestedItem);
 			if (wanted) {
-				const hit = realPrItems.find(function (row) {
+				const hit = rows.find(function (row) {
 					return normalizeItemNo(pickRealItemNo(row)) === wanted;
 				});
 				if (hit) { return normalizeItemNo(pickRealItemNo(hit)); }
 			}
-			// Du phong theo vi tri: chi con dung khi FE khong gui preqItem (request cu).
-			const row = realPrItems[idx];
+			// Du phong theo VI TRI chi con dung khi don hang lay tu DUNG MOT de nghi
+			// (request cu khong gui preqItem). Gom nhieu de nghi thi `idx` la vi tri
+			// trong bang da tron nen doan theo vi tri chac chan sai — tha tra null de
+			// SAP bao loi ro rang con hon lang le tham chieu nham dong.
+			if (poSources.length > 1) { return null; }
+			const row = rows[idx];
 			if (!row) { return null; }
 			const n = pickRealItemNo(row);
 			return n ? normalizeItemNo(n) : null;
@@ -193,14 +274,16 @@ router.post("/api/po/create", async (req, res) => {
 					var rawMat = String(item.materialNo || "").trim();
 					var formattedMat = (/^\d+$/.test(rawMat)) ? rawMat.padStart(18, "0") : rawMat;
 
-					var rawPreqNo = String(item.preqNo || prNumber || "").trim();
+					// Gom nhieu de nghi: MOI dong mang so de nghi cua chinh no. Du phong ve
+					// nguon dau tien chi de request cu (khong gui preqNo) van chay nhu truoc.
+					var rawPreqNo = String(item.preqNo || poSources[0].prNumber || "").trim();
 					var formattedPreqNo = /^\d+$/.test(rawPreqNo) ? rawPreqNo.padStart(10, "0") : rawPreqNo;
 					// Fallback PHAI la (idx + 1) chu khong phai "00010".
 					// PR cua app do chinh CREATE_DEEP_ENTITY tao ra, no danh so dong bang
 					// lv_pr_serial chay tu 1 -> EBAN-BNFPO la 00001, 00002... Con "00010"
 					// la kieu danh so cua SAP standard (buoc 10), khong dung o day, nen
 					// nhanh PO tra EBAN khong thay dong nao va bao "PR ... item 00010 not found".
-					var formattedPreqItem = realPreqItemFor(item.preqItem, idx)
+					var formattedPreqItem = realPreqItemFor(rawPreqNo, item.preqItem, idx)
 						|| String(item.preqItem || (idx + 1)).padStart(5, "0");
 
 					return {
@@ -250,15 +333,22 @@ router.post("/api/po/create", async (req, res) => {
 		// Trang thai: danh dau nhom nay PO_CREATED tren RfqSet; khi MOI nhom cua
 		// PR deu da co PO thi ha PR xuong PO_CREATED — trang thai ket thuc cua
 		// ung dung, tiep theo la MIGO/MIRO lam trong SAP GUI.
+		// 23/08/2026: chay cho TUNG de nghi duoc gom. Moi de nghi co bo nhom RIENG
+		// nen phai dem rieng — mot don hang gom PR-A (con nhom khac chua lam) va PR-B
+		// (xong het) thi PR-B ha ve PO_CREATED con PR-A giu nguyen APPROVED.
+		// Hai so tra ve FE la TONG cua ca don hang, chi dung de biet "con viec nua
+		// khong" ma quyet dinh tai lai danh sach hay ve dashboard.
 		let poGroupsDone = 0;
 		let poGroupsTotal = 0;
 		try {
-			const approval = await fetchPrDraftById(prNumber);
-			if (!approval) {
-				console.error("[POST /api/po/create] Khong tim thay PrDraft ung voi prNumber", prNumber, "de cap nhat trang thai.");
-			} else {
-				if (rfqId) {
-					await sapWrite("MERGE", `RfqSet('${odataEscape(String(rfqId))}')`, { Status: "PO_CREATED" });
+			for (const src of poSources) {
+				const approval = await fetchPrDraftById(src.prNumber);
+				if (!approval) {
+					console.error("[POST /api/po/create] Khong tim thay PrDraft ung voi prNumber", src.prNumber, "de cap nhat trang thai.");
+					continue;
+				}
+				if (src.rfqId) {
+					await sapWrite("MERGE", `RfqSet('${odataEscape(String(src.rfqId))}')`, { Status: "PO_CREATED" });
 				}
 
 				// Doc lai sau khi da MERGE de dem dung so nhom con lai.
@@ -268,13 +358,15 @@ router.post("/api/po/create", async (req, res) => {
 				} catch (readError) {
 					console.error("[POST /api/po/create] Doc cac RFQ cua PR that bai:", extractSapErrorMessage(readError));
 				}
-				poGroupsTotal = groups.length;
-				poGroupsDone = groups.filter(function (g) {
+				const prTotal = groups.length;
+				const prDone = groups.filter(function (g) {
 					return String(g.Status || "").toUpperCase() === "PO_CREATED";
 				}).length;
+				poGroupsTotal += prTotal;
+				poGroupsDone += prDone;
 
 				// PR khong di qua RFQ (groups rong): tao PO xong la het.
-				const allDone = poGroupsTotal === 0 || poGroupsDone >= poGroupsTotal;
+				const allDone = prTotal === 0 || prDone >= prTotal;
 				if (allDone) {
 					await updatePrDraft(approval.InternalId, { Status: "PO_CREATED" });
 					notifyRequester(
@@ -283,7 +375,7 @@ router.post("/api/po/create", async (req, res) => {
 						+ ") và gửi tới nhà cung cấp."
 					);
 				} else {
-					console.log(`[POST /api/po/create] PR ${prNumber}: da tao PO cho ${poGroupsDone}/${poGroupsTotal} nhom `
+					console.log(`[POST /api/po/create] PR ${src.prNumber}: da tao PO cho ${prDone}/${prTotal} nhom `
 						+ `— giu PR o trang thai APPROVED de tao not cac nhom con lai.`);
 				}
 			}
@@ -322,7 +414,10 @@ router.post("/api/po/create", async (req, res) => {
 			po: createdPo,
 			// FE dua vao 2 so nay de biet con nhom nao phai tao PO nua khong.
 			groupsDone: poGroupsDone,
-			groupsTotal: poGroupsTotal
+			groupsTotal: poGroupsTotal,
+			// Danh sach de nghi thuc su nam trong don hang nay — FE dua vao day de
+			// bao dung "da tao don hang cho N de nghi" thay vi chi mot so.
+			prNumbers: poSources.map(function (src) { return src.prNumber; })
 		});
 	} catch (error) {
 		console.error("========== SAP ERROR ==========");

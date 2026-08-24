@@ -49,7 +49,14 @@ sap.ui.define([
 				RfqGroups: [],
 				hasMultiGroup: false,
 				selectedGroupKey: "",
-				groupHint: ""
+				groupHint: "",
+				// ── GOM NHIEU DE NGHI VAO 1 DON HANG (23/08/2026) ──
+				// Mot don hang chi co MOT nha cung cap, nen chi gom duoc cac nhom da chot
+				// DUNG NCC dang lam. MergeCandidates la danh sach nhung nhom nhu vay o cac
+				// de nghi KHAC — nguoi mua tich chon de dua them dong hang vao don nay.
+				MergeCandidates: [],
+				hasMergeCandidates: false,
+				mergeHint: ""
 			}));
 
 			this._loadOrgDefaults();
@@ -439,8 +446,12 @@ sap.ui.define([
 					// danh sach ben trai o lan tai lai sau (backend ha Status ve PO_CREATED
 					// khi du nhom).
 					this._currentGroup = null;
+					this._baseItems = [];
 					oModel.setProperty("/RfqGroups", []);
 					oModel.setProperty("/hasMultiGroup", false);
+					// Khong con nhom nao de lam thi cung khong con gi de gom.
+					oModel.setProperty("/MergeCandidates", []);
+					oModel.setProperty("/hasMergeCandidates", false);
 					oView.byId("poCreationArea").setVisible(false);
 					MessageToast.show("Đề nghị " + (oPRData.PrNumber || "") + " đã tạo đủ đơn hàng cho tất cả các nhóm.");
 					return;
@@ -480,6 +491,57 @@ sap.ui.define([
 			var aItems = oPRData._items || [];
 
 			this._currentGroup = oGroup;
+
+			var aTableItems = this._buildGroupItems(oPRData, oGroup);
+			this._baseItems = aTableItems;
+			this._rebuildPoItems();
+
+			// Thong tin PR tham chieu doi theo nhom dang xem.
+			var oFirst = aTableItems[0] || {};
+			oView.byId("txtSelectedPR").setText(
+				(oPRData.PrNumber || "") + (oGroup.RfqId ? " · " + oGroup.RfqId : "")
+			);
+			oView.byId("txtMaterialInfo").setText(
+				aTableItems.length === 1
+					? (oFirst.Description || "") + (oFirst.MaterialNo ? " (" + oFirst.MaterialNo + ")" : "")
+					: aTableItems.length + " dòng trong nhóm này"
+			);
+			oView.byId("txtQuantity").setText(
+				aTableItems.length === 1 ? (oFirst.Quantity + " " + (oFirst.UoM || "")) : "—"
+			);
+
+			// Dien NCC da thang thau CUA CHINH NHOM NAY.
+			this._applyGroupVendor(oGroup);
+
+			// Doi nhom -> doi NCC -> danh sach de nghi gom duoc cung doi theo.
+			this._buildMergeCandidates();
+
+			var aGroups = oModel.getProperty("/RfqGroups") || [];
+			var iDone = aGroups.filter(function (g) { return g.Done; }).length;
+			var sHint = aGroups.length > 1
+				? ("PR này tách thành " + aGroups.length + " nhóm nhà cung cấp — mỗi nhóm sẽ thành 1 đơn hàng riêng. "
+					+ "Đã tạo PO cho " + iDone + "/" + aGroups.length + " nhóm. Đang lập đơn cho "
+					+ oGroup.Text + ".")
+				: "";
+			if (oGroup.Done) {
+				sHint += " Lưu ý: nhóm này đã có PO — nếu tạo lại, SAP sẽ từ chối vì dòng PR đã được chuyển thành PO.";
+			}
+			oModel.setProperty("/groupHint", sHint);
+
+			this.onRecalculateTotal();
+		},
+
+		/**
+		 * Dung danh sach dong hang cua MOT nhom (1 RFQ da chot NCC).
+		 *
+		 * Tach rieng ra 23/08/2026 de phan gom nhieu de nghi dung lai duoc: don hang
+		 * gom N nhom thi goi ham nay N lan roi noi ket qua, moi nhom van duoc phan bo
+		 * gia trung thau CUA RIENG NO.
+		 */
+		_buildGroupItems: function (oPRData, oGroup) {
+			var that = this;
+			var oOrg = this._orgDefaults || {};
+			var aItems = (oPRData && oPRData._items) || [];
 
 			// Loc dong thuoc nhom. ItemLines rong = nhom om toan bo dong cua PR
 			// (RFQ tao truoc 16/08/2026, hoac PR khong di qua RFQ) — quy uoc chung
@@ -542,39 +604,101 @@ sap.ui.define([
 				});
 			}
 
+			// Phan bo gia trung thau CUA CHINH NHOM NAY xuong cac dong cua no. Gom nhieu
+			// nhom thi moi nhom phan bo rieng — khong bao gio tron tien cua hai nhom.
 			this._allocateGroupPrice(aTableItems, Number(oGroup.FinalValue) || 0);
-			oModel.setProperty("/poItems", aTableItems);
+			return aTableItems;
+		},
 
-			// Thong tin PR tham chieu doi theo nhom dang xem.
-			var oFirst = aTableItems[0] || {};
-			oView.byId("txtSelectedPR").setText(
-				(oPRData.PrNumber || "") + (oGroup.RfqId ? " · " + oGroup.RfqId : "")
-			);
-			oView.byId("txtMaterialInfo").setText(
-				aTableItems.length === 1
-					? (oFirst.Description || "") + (oFirst.MaterialNo ? " (" + oFirst.MaterialNo + ")" : "")
-					: aTableItems.length + " dòng trong nhóm này"
-			);
-			oView.byId("txtQuantity").setText(
-				aTableItems.length === 1 ? (oFirst.Quantity + " " + (oFirst.UoM || "")) : "—"
-			);
+		// ════════════════════════════════════════════════════════════════════
+		// GOM NHIEU DE NGHI VAO 1 DON HANG (23/08/2026)
+		//
+		// Vi sao gom duoc: mot don hang chi co MOT o nha cung cap (EKKO-LIFNR), con
+		// so de nghi thi nam o TUNG DONG (EKPO-BANFN). Nen chi can cac nhom deu da
+		// chot cung mot NCC la gom duoc, moi dong van tro ve dung de nghi cua no.
+		//
+		// Cach lam tren man hinh: van chon MOT de nghi chinh nhu cu (khong doi thoi
+		// quen), sau do hien danh sach cac nhom KHAC da chot dung NCC do de tich them.
+		// Danh sach nay LOC SAN theo NCC nen nguoi mua khong the tich nham NCC khac —
+		// va backend van kiem lai tung nhom mot lan nua.
+		// ════════════════════════════════════════════════════════════════════
 
-			// Dien NCC da thang thau CUA CHINH NHOM NAY.
-			this._applyGroupVendor(oGroup);
+		_buildMergeCandidates: function () {
+			var oModel = this.getView().getModel();
+			var oCurPR = this._currentPR || {};
+			var oCurGroup = this._currentGroup || {};
+			var sVendor = String(oCurGroup.VendorNo || "").trim();
+			var aOut = [];
 
-			var aGroups = oModel.getProperty("/RfqGroups") || [];
-			var iDone = aGroups.filter(function (g) { return g.Done; }).length;
-			var sHint = aGroups.length > 1
-				? ("PR này tách thành " + aGroups.length + " nhóm nhà cung cấp — mỗi nhóm sẽ thành 1 đơn hàng riêng. "
-					+ "Đã tạo PO cho " + iDone + "/" + aGroups.length + " nhóm. Đang lập đơn cho "
-					+ oGroup.Text + ".")
-				: "";
-			if (oGroup.Done) {
-				sHint += " Lưu ý: nhóm này đã có PO — nếu tạo lại, SAP sẽ từ chối vì dòng PR đã được chuyển thành PO.";
+			// Nhom chua chot duoc NCC thi khong co gi de doi chieu — khong cho gom.
+			if (sVendor) {
+				(oModel.getProperty("/PurchaseRequisitions") || []).forEach(function (oPR) {
+					(oPR.RfqGroups || []).forEach(function (g) {
+						var sSt = String(g.Status || "").toUpperCase();
+						if (sSt !== "AWARDED") { return; }              // da co PO hoac chua chot
+						if (String(g.AwardedVendor || "").trim() !== sVendor) { return; }
+						// Bo qua chinh nhom dang lam.
+						if (oPR.PrNumber === oCurPR.PrNumber && g.RfqId === oCurGroup.RfqId) { return; }
+
+						aOut.push({
+							key: oPR.PrNumber + "|" + g.RfqId,
+							PrNumber: oPR.PrNumber,
+							RequesterEmail: oPR.RequesterEmail || "",
+							RfqId: g.RfqId,
+							ItemLines: g.ItemLines || "",
+							VendorNo: g.AwardedVendor || "",
+							VendorName: g.AwardedVendorName || "",
+							FinalValue: Number(g.FinalValue) || 0,
+							Selected: false
+						});
+					});
+				});
 			}
-			oModel.setProperty("/groupHint", sHint);
 
+			oModel.setProperty("/MergeCandidates", aOut);
+			oModel.setProperty("/hasMergeCandidates", aOut.length > 0);
+			oModel.setProperty("/mergeHint", aOut.length
+				? ("Có " + aOut.length + " đề nghị khác cũng đã chốt "
+					+ (oCurGroup.VendorName || sVendor)
+					+ ". Tích chọn để gộp chung vào đơn hàng này — mỗi dòng vẫn giữ nguyên đề nghị gốc của nó.")
+				: "");
+		},
+
+		/** Tich / bo tich mot de nghi trong danh sach gom. */
+		onMergeSelect: function (oEvent) {
+			var oCtx = oEvent.getSource().getBindingContext();
+			if (!oCtx) { return; }
+			oCtx.getModel().setProperty(oCtx.getPath() + "/Selected", !!oEvent.getParameter("selected"));
+			this._rebuildPoItems();
 			this.onRecalculateTotal();
+		},
+
+		/** Cac de nghi dang duoc gom (khong ke de nghi chinh). */
+		_selectedMerges: function () {
+			return (this.getView().getModel().getProperty("/MergeCandidates") || [])
+				.filter(function (c) { return c.Selected; });
+		},
+
+		/**
+		 * Bang dong hang = nhom chinh + cac nhom da tich gom.
+		 *
+		 * Danh LAI so dong cua PO (00001, 00002...) tren toan bang, nhung PreqNo/LineNo
+		 * cua tung dong thi GIU NGUYEN cua de nghi goc — do moi la cai backend dung de
+		 * tra dong EBAN.
+		 */
+		_rebuildPoItems: function () {
+			var that = this;
+			var oModel = this.getView().getModel();
+			var aAll = (this._baseItems || []).slice();
+
+			var aPRs = oModel.getProperty("/PurchaseRequisitions") || [];
+			this._selectedMerges().forEach(function (c) {
+				var oPR = aPRs.filter(function (x) { return x.PrNumber === c.PrNumber; })[0];
+				if (!oPR) { return; }
+				aAll = aAll.concat(that._buildGroupItems(oPR, c));
+			});
+
+			oModel.setProperty("/poItems", aAll);
 		},
 
 		/** Giong normalizeLineNo() ben src/services/rfq.service.js — sua ben nao nho ben kia. */
@@ -1107,7 +1231,9 @@ sap.ui.define([
 
 			var aItemsPayload = aTableItems.map(function (it, idx) {
 				return {
-					preqNo: oPR.PrNumber,
+					// Lay tu CHINH DONG do — gom nhieu de nghi thi moi dong mot so PR khac
+					// nhau. Truoc day gan cung oPR.PrNumber cho ca bang.
+					preqNo: it.PreqNo || oPR.PrNumber,
 					// (idx + 1), KHONG phai (idx + 1) * 10. PR do app tao ra qua
 					// CREATE_DEEP_ENTITY duoc danh so dong 00001, 00002... chu khong theo
 					// buoc 10 nhu SAP standard, nen gui 00010 se khong tra thay dong nao
@@ -1130,13 +1256,25 @@ sap.ui.define([
 				};
 			});
 
+			var aSources = [{
+				prNumber: oPR.PrNumber,
+				rfqId: (this._currentGroup && this._currentGroup.RfqId) || ""
+			}].concat(this._selectedMerges().map(function (c) {
+				return { prNumber: c.PrNumber, rfqId: c.RfqId };
+			}));
+
 			var oPayload = {
 				vendorNo: sVendorNo,
 				vendorEmail: sVendorEmail.trim(),
+				// Giu lai 2 truong so it cho tuong thich nguoc (backend van doc duoc neu
+				// `sources` vang mat).
 				prNumber: oPR.PrNumber,
 				// Nhom (RFQ) ma don hang nay thuoc ve — backend danh dau nhom da co PO va
 				// chi ha PR sang PO_CREATED khi MOI nhom deu xong.
 				rfqId: (this._currentGroup && this._currentGroup.RfqId) || "",
+				// DANH SACH NGUON: nhom chinh + cac nhom da tich gom. Gui theo CAP
+				// (de nghi, nhom) chu khong phai hai mang song song — khong bao gio lech.
+				sources: aSources,
 				companyCode: sCompanyCode,
 				purchOrg: sPurchOrg,
 				purchGroup: sPurchGroup,
@@ -1195,8 +1333,13 @@ sap.ui.define([
 						// MessageBox.success mau xanh, cau canh bao bi nhet lam dong cuoi —
 						// bam OK theo phan xa la troi mat, khong ai nho phai gui lai.
 						if (res.emailSent) {
+							var aPrs = res.prNumbers || [];
+							var sMergeInfo = aPrs.length > 1
+								? "\nĐơn hàng này gộp " + aPrs.length + " đề nghị: " + aPrs.join(", ") + "."
+								: "";
 							MessageBox.success(
 								"Đã tạo đơn hàng trên SAP.\n\nMã đơn hàng: " + sPoNum
+									+ sMergeInfo
 									+ "\nĐã gửi email đơn hàng cho nhà cung cấp." + sGroupInfo,
 								{ onClose: fnDone }
 							);

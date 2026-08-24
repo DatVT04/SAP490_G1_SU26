@@ -418,6 +418,41 @@
 							</f:SimpleForm>
 						</VBox>
 
+						<!-- GOM NHIEU DE NGHI VAO 1 DON HANG (23/08/2026).
+						     Chi hien khi co de nghi KHAC cung da chot dung nha cung cap dang lam —
+						     danh sach do controller loc san (_buildMergeCandidates), nen khong the
+						     tich nham NCC khac. Don hang chi co mot o LIFNR nen day la dieu kien bat buoc. -->
+						<VBox class="qdContentCard qdCardAccentPurple" visible="{/hasMergeCandidates}">
+							<HBox alignItems="Center" class="sapUiSmallMarginBottom">
+								<Text text="+" class="qdStepBadge qdStepBadgePurple"/>
+								<VBox>
+									<Title text="Gộp thêm đề nghị cùng nhà cung cấp" level="H3" class="qdCardTitle"/>
+									<Text text="{/mergeHint}" class="qdCellHint"/>
+								</VBox>
+							</HBox>
+
+							<Table id="mergeTable" items="{/MergeCandidates}" mode="None" class="qdMergeTable">
+								<columns>
+									<Column width="4rem"><Text text="Gộp"/></Column>
+									<Column><Text text="Đề nghị"/></Column>
+									<Column minScreenWidth="Tablet" demandPopin="true"><Text text="Người đề nghị"/></Column>
+									<Column width="12rem" hAlign="End"><Text text="Giá đã chốt"/></Column>
+								</columns>
+								<items>
+									<ColumnListItem>
+										<cells>
+											<CheckBox selected="{Selected}" select=".onMergeSelect"/>
+											<ObjectIdentifier title="{PrNumber}" text="{RfqId}"/>
+											<Text text="{RequesterEmail}"/>
+											<ObjectNumber
+												number="{path: 'FinalValue', formatter: '.formatCurrency'}"
+												unit="VND"/>
+										</cells>
+									</ColumnListItem>
+								</items>
+							</Table>
+						</VBox>
+
 						<!-- CARD 6: BẢNG PO ITEMS (DANH SÁCH DÒNG HÀNG SẼ TẠO) -->
 						<VBox class="qdContentCard qdCardAccentPurple">
 							<HBox alignItems="Center" class="sapUiSmallMarginBottom">
