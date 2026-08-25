@@ -358,6 +358,22 @@ async function enrichWithRfqAward(prList) {
 		return prList;
 	}
 
+	// Gia TUNG DONG cua bao gia thang (ZG1_QUOTATION-LINE_PRICES, 25/08/2026).
+	// Doc CA BANG mot lan roi tra theo (RfqId, VendorNo) — PO-01 dung de dien
+	// dung don gia NCC cam ket thay vi phan bo. Doc loi thi bo qua: PO-01 tu roi
+	// ve phan bo, khong chan luong.
+	const lineByRfqVendor = {};
+	try {
+		const qResp = await sapRead("QuotationSet");
+		((qResp.data && qResp.data.d && qResp.data.d.results) || []).forEach(function (q) {
+			if (q.LinePrices) {
+				lineByRfqVendor[String(q.RfqId) + "|" + String(q.VendorNo)] = String(q.LinePrices);
+			}
+		});
+	} catch (error) {
+		console.error("[enrichWithRfqAward] Doc QuotationSet (gia tung dong) that bai:", extractSapErrorMessage(error));
+	}
+
 	prList.forEach(function (pr) {
 		const internalId = String(pr.InternalId || "").trim();
 		const prId = String(pr.PRId || "").trim();
@@ -387,7 +403,10 @@ async function enrichWithRfqAward(prList) {
 				AwardedBy: rfq.AwardedBy || "",
 				AwardedAt: sapTsToIso(rfq.AwardedAt, 0) || "",
 				FinalValue: Number(rfq.FinalValue) || 0,
-				Currency: rfq.Currency || pr.Currency || "VND"
+				Currency: rfq.Currency || pr.Currency || "VND",
+				// Gia tung dong NCC thang da bao (chuoi "00001:1200000,..."), rong voi
+				// bao gia cu / nhap tay — PO-01 tu quyet dinh dung thang hay phan bo.
+				LinePrices: lineByRfqVendor[String(rfq.RfqId) + "|" + vendorNo] || ""
 			};
 		}).sort(function (a, b) { return a.RfqId.localeCompare(b.RfqId); });
 

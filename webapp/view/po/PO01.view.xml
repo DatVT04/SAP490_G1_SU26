@@ -314,21 +314,16 @@
 										change=".onVendorEmailChange"
 									/>						
 
+									<!-- 25/08/2026: BO 2 o "Đơn giá dòng đầu" va "Loại tiền".
+									     - "Đơn giá dòng đầu": chi la don gia cua DONG DAU TIEN, khong
+									       dai dien cho don hang nhieu dong -> doc vao chi gay hieu nham
+									       la don gia chung. Don gia THAT cua tung dong da hien day du o
+									       the "Chi tiết dòng hàng" ben duoi.
+									     - "Loại tiền": ca he thong chi chay VND, o chi doc lap lai mot
+									       thong tin da co san ngay canh con so tong.
+									     Loai tien VAN duoc gui len SAP — nay lay tu model (/poCurrency)
+									     thay vi doc nguoc tu o nhap tren man hinh. -->
 									<core:Title text="Giá mua (Pricing)" class="qdFormSectionTitle qdFormSectionTitlePurple"/>
-
-									<Label text="Đơn giá dòng đầu — 1 đơn vị (tham khảo)"/>
-									<Input
-										id="inNetPrice"
-										editable="false"
-										placeholder="Đơn giá lấy từ giá trúng thầu đã chốt ở RFQ-02"
-									/>
-
-									<Label text="Loại tiền"/>
-									<Input
-										id="inCurrency"
-										value="VND"
-										editable="false"
-									/>
 
 									<Label text="Tổng giá trị PO (Total Value)"/>
 									<ObjectNumber

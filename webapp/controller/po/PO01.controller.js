@@ -39,6 +39,10 @@ sap.ui.define([
 			this.getView().setModel(new JSONModel({
 				PurchaseRequisitions: [],
 				poItems: [],
+				// Loai tien cua don hang. 25/08/2026: truoc day nam o o nhap chi doc
+				// "Loại tiền" tren man hinh va code doc NGUOC tu o do; o da bo nen giu
+				// o model. Van gui len SAP nhu cu.
+				poCurrency: "VND",
 				Vendors: [],
 				paymentTerms: [],
 				// ── PO THEO NHOM RFQ (16/08/2026) ──
@@ -396,7 +400,7 @@ sap.ui.define([
 				oView.byId("inCompanyCode").setValue(oPRData.CompanyCode || oOrg.companyCode || "");
 				oView.byId("inPurchOrg").setValue(oPRData.PurchOrg || oOrg.purchOrg || "");
 				oView.byId("inPurchGroup").setValue(oPRData.PurchGroup || oOrg.purchGroup || "");
-				oView.byId("inCurrency").setValue(oPRData.Currency || oOrg.currency || "");
+				oModel.setProperty("/poCurrency", oPRData.Currency || oOrg.currency || "VND");
 
 				// 4. Dung san danh sach NHOM (moi nhom = 1 RFQ da chot = se thanh 1 PO).
 				// PR khong di qua RFQ -> tao 1 nhom gia lap om toan bo dong, gia tri lay tu
@@ -410,6 +414,7 @@ sap.ui.define([
 						key: g.RfqId,
 						RfqId: g.RfqId,
 						ItemLines: g.ItemLines || "",
+						LinePrices: g.LinePrices || "",
 						VendorNo: g.AwardedVendor || "",
 						VendorName: g.AwardedVendorName || "",
 						FinalValue: Number(g.FinalValue) || 0,
@@ -604,6 +609,29 @@ sap.ui.define([
 				});
 			}
 
+			// ── GIA TUNG DONG (25/08/2026) ─────────────────────────────────────
+			// NCC bao qua portal moi se co don gia RIENG cho tung dong
+			// (oGroup.LinePrices). Khi do dung THANG con so NCC cam ket — het canh
+			// don gia le do phan bo. Chi dung khi (1) MOI dong cua nhom deu co gia
+			// va (2) tong don gia x so luong khop DUNG gia trung thau — lech nghia
+			// la du lieu cu/ghi de do dang, tha ve phan bo con hon dien so sai.
+			var mUnit = this._parseLinePrices(oGroup.LinePrices);
+			var fFinal = Number(oGroup.FinalValue) || 0;
+			var bAllPriced = aTableItems.length > 0 && aTableItems.every(function (it) {
+				return Number(mUnit[that._normalizeLineNo(it.LineNo)]) > 0;
+			});
+			if (bAllPriced) {
+				var fSum = aTableItems.reduce(function (sum, it) {
+					return sum + mUnit[that._normalizeLineNo(it.LineNo)] * (Number(it.Quantity) || 0);
+				}, 0);
+				if (fFinal > 0 && fSum === fFinal) {
+					aTableItems.forEach(function (it) {
+						it.NetPrice = mUnit[that._normalizeLineNo(it.LineNo)];
+					});
+					return aTableItems;
+				}
+			}
+
 			// Phan bo gia trung thau CUA CHINH NHOM NAY xuong cac dong cua no. Gom nhieu
 			// nhom thi moi nhom phan bo rieng — khong bao gio tron tien cua hai nhom.
 			this._allocateGroupPrice(aTableItems, Number(oGroup.FinalValue) || 0);
@@ -646,6 +674,7 @@ sap.ui.define([
 							RequesterEmail: oPR.RequesterEmail || "",
 							RfqId: g.RfqId,
 							ItemLines: g.ItemLines || "",
+							LinePrices: g.LinePrices || "",
 							VendorNo: g.AwardedVendor || "",
 							VendorName: g.AwardedVendorName || "",
 							FinalValue: Number(g.FinalValue) || 0,
@@ -699,6 +728,20 @@ sap.ui.define([
 			});
 
 			oModel.setProperty("/poItems", aAll);
+		},
+
+		/** Giong parseLinePrices() ben src/services/rfq.service.js — sua ben nao nho ben kia. */
+		_parseLinePrices: function (sRaw) {
+			var that = this;
+			var mOut = {};
+			String(sRaw || "").split(",").forEach(function (sPair) {
+				var i = sPair.indexOf(":");
+				if (i < 1) { return; }
+				var sLine = that._normalizeLineNo(sPair.slice(0, i));
+				var nVal = Number(sPair.slice(i + 1));
+				if (sLine && isFinite(nVal) && nVal > 0) { mOut[sLine] = nVal; }
+			});
+			return mOut;
 		},
 
 		/** Giong normalizeLineNo() ben src/services/rfq.service.js — sua ben nao nho ben kia. */
@@ -1098,7 +1141,7 @@ sap.ui.define([
 			var oView = this.getView();
 			var oModel = oView.getModel();
 			var aPoItems = oModel.getProperty("/poItems") || [];
-			var sCurrency = oView.byId("inCurrency").getValue()
+			var sCurrency = oModel.getProperty("/poCurrency")
 				|| (this._currentPR && this._currentPR.Currency) || "";
 
 			var fTotal = aPoItems.reduce(function (sum, it) {
@@ -1110,14 +1153,6 @@ sap.ui.define([
 
 			oView.byId("numTotalValue").setNumber(this.formatCurrency(fTotal));
 			oView.byId("numTotalValue").setUnit(sCurrency);
-
-			// O "Don gia" chung o Card 2 gio chi con la thong tin tham khao (don gia
-			// dong dau) — giu lai de khong vo binding cu, nhung KHONG con dieu khien
-			// gia cua cac dong nua.
-			var oNetPriceInput = oView.byId("inNetPrice");
-			if (oNetPriceInput && aPoItems.length) {
-				oNetPriceInput.setValue(this.formatCurrency(aPoItems[0].NetPrice));
-			}
 		},
 
 		/** Nguoi mua sua don gia 1 dong trong bang -> tinh lai tong. */
@@ -1152,7 +1187,7 @@ sap.ui.define([
 			var sDocType = oView.byId("inDocType").getValue();
 			var sDocDate = oView.byId("inDocDate").getValue();
 			var sDeliveryDate = oView.byId("inDeliveryDate").getValue();
-			var sCurrency = oView.byId("inCurrency").getValue();
+			var sCurrency = oView.getModel().getProperty("/poCurrency") || "VND";
 			var sBuyerName = oView.byId("inBuyerName").getValue();
 			var sBuyerPhone = oView.byId("inBuyerAddress").getValue();
 			var sDeliveryAddress = oView.byId("inDeliveryAddress").getValue();

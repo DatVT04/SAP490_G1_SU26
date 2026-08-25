@@ -467,15 +467,33 @@ router.post("/api/rfq/:id/quotation", async (req, res) => {
 			QuoteStatus: "RECEIVED",
 			EnteredBy: enteredBy || "",
 			EnteredAt: sapTimestamp(),
-			SourceNote: String(sourceNote).trim()
+			SourceNote: String(sourceNote).trim(),
+			// 25/08/2026: nhap tay chi co MOT TONG -> xoa gia tung dong cu (neu NCC
+			// tung bao qua portal). Thieu dong nay, MERGE giu nguyen LINE_PRICES cu
+			// va PO-01 se dien don gia khong con khop voi tong moi.
+			LinePrices: ""
 		};
 
-		await sapWrite(
-			"MERGE",
-			`QuotationSet(RfqId='${odataEscape(id)}',VendorNo='${odataEscape(vendorNo)}')`,
-			payload,
-			session
-		);
+		try {
+			await sapWrite(
+				"MERGE",
+				`QuotationSet(RfqId='${odataEscape(id)}',VendorNo='${odataEscape(vendorNo)}')`,
+				payload,
+				session
+			);
+		} catch (firstError) {
+			// ZG1_QUOTATION chua co cot LINE_PRICES: gui lai khong kem field do.
+			const msg = String(extractSapErrorMessage(firstError) || "");
+			if (!/LinePrices/i.test(msg)) { throw firstError; }
+			const retryPayload = Object.assign({}, payload);
+			delete retryPayload.LinePrices;
+			await sapWrite(
+				"MERGE",
+				`QuotationSet(RfqId='${odataEscape(id)}',VendorNo='${odataEscape(vendorNo)}')`,
+				retryPayload,
+				session
+			);
+		}
 
 		await promoteRfqAfterQuotation(id, session);
 

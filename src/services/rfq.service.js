@@ -212,6 +212,39 @@ async function prFullyCovered(pr) {
 	});
 }
 
+// ════════════════════════════════════════════════════════════════════════════
+// GIA TUNG DONG CUA BAO GIA (25/08/2026)
+//
+// Truoc day NCC chi bao MOT TONG cho ca nhom -> PO-01 phai PHAN BO nguoc xuong
+// tung dong theo ty trong du toan, sinh ra don gia le (7.670.455...) khong phai
+// con so NCC cam ket. Nay portal thu DON GIA 1 DON VI cua tung dong; tong do
+// server tu cong (= SUM(don gia x so luong)), va PO dung thang don gia nay.
+//
+// Luu tren ZG1_QUOTATION-LINE_PRICES (CHAR255) dang "00001:1200000,00002:750000"
+// — cung kieu ma hoa voi ITEM_LINES. Bao gia cu / nhap tay khong co gia dong:
+// field rong, PO-01 tu roi ve phan bo nhu cu.
+// ════════════════════════════════════════════════════════════════════════════
+
+/** "00001:1200000,00002:750000" -> { "00001": 1200000, "00002": 750000 }. */
+function parseLinePrices(raw) {
+	const out = {};
+	String(raw || "").split(",").forEach(function (pair) {
+		const i = pair.indexOf(":");
+		if (i < 1) { return; }
+		const line = normalizeLineNo(pair.slice(0, i));
+		const v = Number(pair.slice(i + 1));
+		if (line && isFinite(v) && v > 0) { out[line] = v; }
+	});
+	return out;
+}
+
+/** Nguoc lai: { "00001": 1200000 } -> "00001:1200000" (sap theo so dong). */
+function formatLinePrices(map) {
+	return Object.keys(map || {}).sort().map(function (line) {
+		return line + ":" + Math.round(Number(map[line]) || 0);
+	}).join(",");
+}
+
 /** Loc cac dong PR thuoc ve 1 RFQ cu the. ItemLines rong = tra ve tat ca. */
 function itemsOfRfq(rfq, prItems) {
 	const lines = parseItemLines(rfq && rfq.ItemLines);
@@ -362,6 +395,8 @@ module.exports = {
 	loadRfqContext,
 	normalizeLineNo,
 	parseItemLines,
+	parseLinePrices,
+	formatLinePrices,
 	prLabelOf,
 	promoteRfqAfterQuotation,
 	resolveQuotationEmails,

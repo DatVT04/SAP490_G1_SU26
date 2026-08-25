@@ -15,7 +15,7 @@ const { sapDateOnly, sapTimestamp, sapTsToIso } = require("../lib/sap-format");
 const { notifyPurchasingNewQuote } = require("../services/notify.service");
 const { verifyRfqPortalToken } = require("../services/rfq-portal.service");
 const { maskEmail, sameEmail, verifyGoogleIdToken } = require("../lib/google-auth");
-const { itemsOfRfq, loadRfqContext, prLabelOf, promoteRfqAfterQuotation } = require("../services/rfq.service");
+const { formatLinePrices, itemsOfRfq, loadRfqContext, normalizeLineNo, prLabelOf, parseLinePrices, promoteRfqAfterQuotation } = require("../services/rfq.service");
 const { fetchAllVendorsFromSAP } = require("../services/vendor.service");
 
 const router = express.Router();
@@ -155,6 +155,9 @@ router.get("/api/public/rfq/quote", async (req, res) => {
 			submitted: mine.QuoteStatus === "RECEIVED" || mine.QuoteStatus === "AWARDED",
 			current: (mine.QuoteStatus === "RECEIVED" || mine.QuoteStatus === "AWARDED") ? {
 				quotedPrice: Number(mine.QuotedPrice) || 0,
+				// Don gia tung dong lan nop truoc ({"00001": 1200000, ...}) — rong voi
+				// bao gia cu chi co mot tong.
+				linePrices: parseLinePrices(mine.LinePrices),
 				leadTimeDays: Number(mine.LeadTimeDays) || 0,
 				paymentTerms: mine.PaymentTerms || "",
 				warrantyMonths: Number(mine.WarrantyMonths) || 0,
@@ -225,14 +228,9 @@ router.post("/api/public/rfq/quote", async (req, res) => {
 		return res.status(503).json({ success: false, message: "Hệ thống đang bảo trì, vui lòng thử lại sau." });
 	}
 
-	// 23/08/2026: nang tu "> 0" len MIN_MONEY_VND — xem ghi chu o src/config/org.js.
-	const price = Number(body.quotedPrice);
-	if (!isFinite(price) || price < MIN_MONEY_VND) {
-		return res.status(400).json({
-			success: false,
-			message: "Tổng giá báo phải từ " + MIN_MONEY_VND.toLocaleString("vi-VN") + " VND trở lên."
-		});
-	}
+	// 25/08/2026: gia duoc kiem SAU khi doc duoc danh sach dong cua RFQ (xem khoi
+	// "GIA BAO" ben duoi) — vi tong bay gio do SERVER tu cong tu don gia tung dong,
+	// khong tin con so client cong san.
 	// Ma dieu khoan phai nam trong danh muc — khong nhan chuoi tu do tu ben ngoai
 	// (day la du lieu cong khai, ai cung POST duoc neu co link).
 	const termCode = String(body.paymentTerms || "").trim().toUpperCase();
@@ -294,6 +292,74 @@ router.post("/api/public/rfq/quote", async (req, res) => {
 	const daysLeft = daysUntilDeadline(ctx.rfq.Deadline);
 	const late = daysLeft != null && daysLeft < 0;
 
+	// ── GIA BAO (25/08/2026): DON GIA TUNG DONG, server tu cong tong ───────
+	//
+	// body.linePrices = { "00001": 1200000, ... } — don gia 1 DON VI tung dong.
+	// Tong = SUM(don gia x so luong dong do) tinh TAI DAY, khong nhan tong tu
+	// client (client chi hien cho NCC xem). Moi dong cua RFQ deu phai co gia,
+	// khong duoc gui gia cho dong khong thuoc RFQ nay.
+	//
+	// Van nhan body.quotedPrice (mot tong) cho tuong thich nguoc — khi do
+	// LinePrices ghi RONG de xoa gia dong cu neu day la lan bao lai.
+	const rfqItems = itemsOfRfq(ctx.rfq, (ctx.pr && ctx.pr.items) || []);
+	const rawLines = body.linePrices;
+	let price;
+	let linePricesStr = "";
+
+	if (rawLines && typeof rawLines === "object" && !Array.isArray(rawLines)) {
+		if (rfqItems.length === 0) {
+			// Khong doc duoc PR goc thi khong biet so luong de cong tong — bao thu lai
+			// thay vi doan bua.
+			return res.status(502).json({
+				success: false,
+				message: "Không đọc được danh sách hàng hóa của yêu cầu báo giá. Vui lòng thử lại sau ít phút."
+			});
+		}
+
+		// Chuan hoa khoa cua client ve 5 ky tu ("1" -> "00001") roi doi chieu.
+		const given = {};
+		Object.keys(rawLines).forEach(function (k) {
+			given[normalizeLineNo(k)] = Number(rawLines[k]);
+		});
+
+		const priced = {};
+		let total = 0;
+		for (let i = 0; i < rfqItems.length; i++) {
+			const it = rfqItems[i];
+			const key = normalizeLineNo(it.LineNo);
+			const unit = given[key];
+			if (!isFinite(unit) || unit < MIN_MONEY_VND) {
+				return res.status(400).json({
+					success: false,
+					message: "Dòng " + (i + 1) + " (" + (it.Description || key) + "): đơn giá phải từ "
+						+ MIN_MONEY_VND.toLocaleString("vi-VN") + " VND trở lên."
+				});
+			}
+			priced[key] = Math.round(unit);
+			total += Math.round(unit) * (Number(it.Quantity) || 0);
+		}
+		const validKeys = Object.keys(priced);
+		const strayKey = Object.keys(given).find(function (k) { return validKeys.indexOf(k) === -1; });
+		if (strayKey) {
+			return res.status(400).json({
+				success: false,
+				message: "Dòng " + strayKey + " không thuộc yêu cầu báo giá này."
+			});
+		}
+
+		price = total;
+		linePricesStr = formatLinePrices(priced);
+	} else {
+		price = Number(body.quotedPrice);
+	}
+
+	if (!isFinite(price) || price < MIN_MONEY_VND) {
+		return res.status(400).json({
+			success: false,
+			message: "Tổng giá báo phải từ " + MIN_MONEY_VND.toLocaleString("vi-VN") + " VND trở lên."
+		});
+	}
+
 	// SourceNote/EnteredBy la field CHAR do dai co han tren ZG1_QUOTATION —
 	// cat ngan chu dong o day, vi ABAP cat cut am tham khong bao loi (da dinh
 	// 1 lan voi ZPR_DRAFT-RFQID CHAR10, xem CLAUDE.md).
@@ -307,24 +373,46 @@ router.post("/api/public/rfq/quote", async (req, res) => {
 		+ (late ? " [NỘP SAU HẠN]" : "")).slice(0, 100);
 
 	// ── B2: ghi bao gia — viec DUY NHAT ma NCC quan tam ─────────────────────
+	// LinePrices LUON duoc gui (ke ca chuoi rong): bao lai bang mot tong sau khi
+	// da tung bao tung dong thi gia dong cu phai bi xoa, khong duoc de PO doc
+	// phai gia dong khong con khop tong.
+	const quotePayload = {
+		QuotedPrice: String(price),
+		Currency: ctx.rfq.Currency || "VND",
+		LeadTimeDays: Number(body.leadTimeDays) || 0,
+		PaymentTerms: termCode,
+		WarrantyMonths: Number(body.warrantyMonths) || 0,
+		LegalDocsOk: body.legalDocsOk ? "X" : "",
+		QuoteStatus: "RECEIVED",
+		EnteredBy: auth.email.slice(0, 40),
+		EnteredAt: sapTimestamp(),
+		SourceNote: sourceNote,
+		LinePrices: linePricesStr.slice(0, 255)
+	};
 	try {
-		await sapWrite(
-			"MERGE",
-			`QuotationSet(RfqId='${odataEscape(rfqId)}',VendorNo='${odataEscape(vendorNo)}')`,
-			{
-				QuotedPrice: String(price),
-				Currency: ctx.rfq.Currency || "VND",
-				LeadTimeDays: Number(body.leadTimeDays) || 0,
-				PaymentTerms: termCode,
-				WarrantyMonths: Number(body.warrantyMonths) || 0,
-				LegalDocsOk: body.legalDocsOk ? "X" : "",
-				QuoteStatus: "RECEIVED",
-				EnteredBy: auth.email.slice(0, 40),
-				EnteredAt: sapTimestamp(),
-				SourceNote: sourceNote
-			},
-			session
-		);
+		try {
+			await sapWrite(
+				"MERGE",
+				`QuotationSet(RfqId='${odataEscape(rfqId)}',VendorNo='${odataEscape(vendorNo)}')`,
+				quotePayload,
+				session
+			);
+		} catch (firstError) {
+			// ZG1_QUOTATION chua co cot LINE_PRICES (chua lam phan SAP — xem
+			// HUONG_DAN_SAP_LINE_PRICES.md): gui lai khong kem field do. Bao gia van
+			// luu duoc voi dung TONG; chi phan chi tiet tung dong la chua luu.
+			const msg = String(extractSapErrorMessage(firstError) || "");
+			if (!/LinePrices/i.test(msg)) { throw firstError; }
+			console.error("[POST /api/public/rfq/quote] ZG1_QUOTATION chua co LINE_PRICES — luu bao gia khong kem gia tung dong.");
+			const retryPayload = Object.assign({}, quotePayload);
+			delete retryPayload.LinePrices;
+			await sapWrite(
+				"MERGE",
+				`QuotationSet(RfqId='${odataEscape(rfqId)}',VendorNo='${odataEscape(vendorNo)}')`,
+				retryPayload,
+				session
+			);
+		}
 	} catch (error) {
 		return failStage(502, "B2-GHI-BAO-GIA", "Không lưu được báo giá. Vui lòng thử lại hoặc gửi email cho Phòng Mua sắm.", error);
 	}

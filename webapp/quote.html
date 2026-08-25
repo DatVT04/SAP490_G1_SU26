@@ -103,6 +103,13 @@
 		border-radius: 11px; padding: 12px 14px; font-size: 14px; margin-bottom: 18px; color: #14532D; }
 	.whoami .tick { font-size: 18px; line-height: 1; }
 
+	.lineprice { width: 100%; max-width: 160px; padding: 8px 10px; border: 1px solid var(--line);
+		border-radius: 8px; font-size: 14px; text-align: right; font-family: inherit; }
+	.lineprice:focus { outline: none; border-color: var(--blue); }
+	.lineprice.bad { border-color: var(--err); background: #FDECEA; }
+	.linetotal { font-weight: 700; white-space: nowrap; }
+	.grandrow td { border-top: 2px solid var(--navy); padding-top: 12px; font-size: 15px; }
+
 	.banner { border-radius: 11px; padding: 14px 16px; font-size: 14px; margin-bottom: 18px; }
 	.banner.warn { background: #FFF6E5; border: 1px solid #F3D8A0; color: #7A5200; }
 	.banner.err { background: #FDECEA; border: 1px solid #F5C4BE; color: var(--err); }
@@ -197,6 +204,8 @@
 						<th style="width:34px">#</th>
 						<th>Hàng hóa / Dịch vụ</th>
 						<th class="num">Số lượng</th>
+						<th class="num" style="width:170px">Đơn giá (VND) <span class="req">*</span></th>
+						<th class="num" style="width:150px">Thành tiền</th>
 					</tr>
 				</thead>
 				<tbody id="itemsBody"></tbody>
@@ -224,10 +233,13 @@
 
 			<form id="quoteForm" novalidate>
 				<div class="grid">
-					<div class="field full">
-						<label for="fPrice">Tổng giá báo (VND, chưa gồm VAT) <span class="req">*</span></label>
+					<div class="field full" id="fPriceField">
+						<label for="fPrice" id="fPriceLabel">Tổng giá báo (VND, chưa gồm VAT) <span class="req">*</span></label>
+						<!-- 25/08/2026: khi co danh sach dong, o nay AN DI — don gia nhap tai
+						     TUNG DONG o bang ben tren, tong tu cong. Chi con dung khi RFQ cu
+						     khong doc duoc danh sach dong (duong lui mot tong nhu truoc). -->
 						<input type="number" id="fPrice" min="1000" step="1" inputmode="numeric" placeholder="VD: 42000000" required>
-						<div class="hint">Tối thiểu 1.000 VND.</div>
+						<div class="hint" id="fPriceHint">Tối thiểu 1.000 VND.</div>
 						<div class="price-preview" id="pricePreview"></div>
 					</div>
 
@@ -384,9 +396,43 @@
 				c3.className = "num";
 				c3.textContent = money(it.Quantity) + " " + (it.UoM || "");
 
+				// 25/08/2026: NCC bao DON GIA 1 DON VI cho TUNG dong — thay cho mot o
+				// tong duy nhat. Thanh tien + tong lon tu cong, chi de NCC doi chieu;
+				// con so quyet dinh do server tu cong lai tu don gia tung dong.
+				var c4 = document.createElement("td");
+				c4.className = "num";
+				var inp = document.createElement("input");
+				inp.type = "number"; inp.min = "1000"; inp.step = "1";
+				inp.className = "lineprice"; inp.placeholder = "VD: 1200000";
+				inp.setAttribute("inputmode", "numeric");
+				inp.dataset.line = String(it.LineNo || "");
+				inp.dataset.qty = String(Number(it.Quantity) || 0);
+				inp.addEventListener("input", updateLineTotals);
+				c4.appendChild(inp);
+
+				var c5 = document.createElement("td");
+				c5.className = "num linetotal";
+				c5.id = "lt-" + i;
+				c5.textContent = "—";
+
 				tr.appendChild(c1); tr.appendChild(c2); tr.appendChild(c3);
+				tr.appendChild(c4); tr.appendChild(c5);
 				tb.appendChild(tr);
 			});
+
+			// Dong TONG ngay cuoi bang — NCC nhin thay con so minh sap cam ket.
+			var trSum = document.createElement("tr");
+			trSum.className = "grandrow";
+			var tdLabel = document.createElement("td");
+			tdLabel.colSpan = 4;
+			tdLabel.style.textAlign = "right";
+			tdLabel.innerHTML = "<b>Tổng giá báo (chưa gồm VAT)</b>";
+			var tdSum = document.createElement("td");
+			tdSum.className = "num linetotal";
+			tdSum.id = "grandTotal";
+			tdSum.textContent = "—";
+			trSum.appendChild(tdLabel); trSum.appendChild(tdSum);
+			tb.appendChild(trSum);
 			show("cardItems");
 		}
 
@@ -457,6 +503,20 @@
 			$("fLegal").checked = !!data.current.legalDocsOk;
 			$("btnSubmit").textContent = "Cập nhật báo giá";
 			updatePreview();
+		}
+
+		if (lineMode()) {
+			// Don gia nhap TAI TUNG DONG o bang ben tren; o tong cua form an di.
+			$("fPriceField").hidden = true;
+			$("fPrice").required = false;
+			// Bao lai lan truoc theo tung dong (neu co) de NCC sua tiep khong go lai.
+			var prev = (data.current && data.current.linePrices) || {};
+			lineInputs().forEach(function (inp) {
+				var key = String(inp.dataset.line || "");
+				var norm = /^\d+$/.test(key) ? ("00000" + key).slice(-5) : key;
+				if (prev[norm] > 0) { inp.value = prev[norm]; }
+			});
+			updateLineTotals();
 		}
 		show("cardForm");
 	}
@@ -531,6 +591,39 @@
 			});
 	}
 
+	// ── CHE DO BAO GIA TUNG DONG (25/08/2026) ───────────────────────────
+	function lineMode() { return !!(data && data.items && data.items.length); }
+
+	function lineInputs() {
+		return Array.prototype.slice.call(document.querySelectorAll(".lineprice"));
+	}
+
+	// Tinh lai thanh tien tung dong + tong lon. Goi moi phim go.
+	function updateLineTotals() {
+		var total = 0;
+		var allOk = true;
+		lineInputs().forEach(function (inp, i) {
+			var unit = Number(inp.value);
+			var qty = Number(inp.dataset.qty) || 0;
+			var cell = $("lt-" + i);
+			if (isFinite(unit) && unit >= MIN_MONEY_VND) {
+				inp.classList.remove("bad");
+				if (cell) { cell.textContent = money(unit * qty) + " VND"; }
+				total += unit * qty;
+			} else {
+				// Dang go do / duoi 1.000: danh dau do khi DA go gi do, con o trong
+				// thi de yen (chua toi luot dong nay).
+				if (String(inp.value || "").trim()) { inp.classList.add("bad"); }
+				else { inp.classList.remove("bad"); }
+				if (cell) { cell.textContent = "—"; }
+				allOk = false;
+			}
+		});
+		var gt = $("grandTotal");
+		if (gt) { gt.textContent = allOk ? money(total) + " VND" : "—"; }
+		return { total: total, allOk: allOk };
+	}
+
 	function updatePreview() {
 		var v = Number($("fPrice").value);
 		var el = $("pricePreview");
@@ -547,13 +640,37 @@
 
 	function submit(e) {
 		e.preventDefault();
-		var price = Number($("fPrice").value);
-
 		var fb = $("formBanner");
-		if (!isFinite(price) || price < MIN_MONEY_VND) {
-			fb.appendChild(banner("err", "Tổng giá báo phải từ " + MIN_MONEY_TEXT + " trở lên."));
-			$("fPrice").focus();
-			return;
+		// Chi go cac THONG BAO LOI cu (giu khoi danh tinh + canh bao qua han) —
+		// khong don thi moi lan bam gui loi lai chong them mot dong do.
+		Array.prototype.slice.call(fb.querySelectorAll(".banner.err")).forEach(function (el) {
+			el.parentNode.removeChild(el);
+		});
+		var price = 0;
+		var linePrices = null;
+
+		if (lineMode()) {
+			// 25/08/2026: gui DON GIA TUNG DONG; server tu cong tong (khong tin
+			// con so client cong). Moi dong deu phai co gia hop le.
+			var st = updateLineTotals();
+			if (!st.allOk) {
+				fb.appendChild(banner("err", "Vui lòng nhập đơn giá cho tất cả các dòng (mỗi đơn giá từ " + MIN_MONEY_TEXT + " trở lên)."));
+				var bad = lineInputs().find(function (inp) { return !(Number(inp.value) >= MIN_MONEY_VND); });
+				if (bad) { bad.focus(); }
+				return;
+			}
+			linePrices = {};
+			lineInputs().forEach(function (inp) {
+				linePrices[String(inp.dataset.line || "")] = Number(inp.value);
+			});
+			price = st.total;
+		} else {
+			price = Number($("fPrice").value);
+			if (!isFinite(price) || price < MIN_MONEY_VND) {
+				fb.appendChild(banner("err", "Tổng giá báo phải từ " + MIN_MONEY_TEXT + " trở lên."));
+				$("fPrice").focus();
+				return;
+			}
 		}
 		if (!CREDENTIAL) {
 			fb.appendChild(banner("err", "Phiên đăng nhập đã kết thúc. Vui lòng đăng nhập lại để gửi báo giá."));
@@ -570,6 +687,8 @@
 			body: JSON.stringify({
 				rfq: RFQ, v: VENDOR, t: TOKEN,
 				quotedPrice: price,
+				// null o che do mot tong (duong cu) — server tu phan biet.
+				linePrices: linePrices,
 				leadTimeDays: Number($("fLead").value) || 0,
 				warrantyMonths: Number($("fWarranty").value) || 0,
 				paymentTerms: $("fTerms").value || "",
