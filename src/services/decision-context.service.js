@@ -40,8 +40,25 @@ const COMMITTED_STATUSES = [
 	"AWARDED", "PENDING_CFO", "PENDING_CEO", "PO_CREATED", "PO_RELEASED"
 ];
 
-/** Trang thai coi la "de nghi con song" — dung cho canh bao mua trung. */
-const OPEN_STATUSES = COMMITTED_STATUSES;
+/**
+ * Trang thai coi la "de nghi DANG CHAY" — dung cho canh bao mua trung.
+ *
+ * KHAC voi COMMITTED_STATUSES o tren, du truoc day hai cai dung chung mot mang.
+ * Hai cau hoi khac nhau:
+ *   - COMMITTED: "tien da cam ket bao nhieu?" -> PO_CREATED/PO_RELEASED PHAI tinh,
+ *     do la tien da hua voi NCC.
+ *   - OPEN: "co ai dang xin mua cung mon nay khong?" -> de nghi DA THANH DON HANG
+ *     thi khong con gi de gop hay can nhac nua; de lai chi lam danh sach dai them
+ *     mai theo tung lan mua trong qua khu (khong co moc thoi gian de cat).
+ *
+ * 26/08/2026: tach ra sau khi PO_CREATED duoc them vao COMMITTED (sua bug ngan
+ * sach 24/08) va keo theo ca canh bao mua trung phinh ra — man PR-02 hien ra 3
+ * dong toan don da mua xong.
+ */
+const OPEN_STATUSES = [
+	"PENDING_PURCHASING", "PENDING_RFQ", "RFQ_SENT", "QUOTATIONS_RECEIVED",
+	"AWARDED", "PENDING_CFO", "PENDING_CEO"
+];
 
 /** Gia tri 1 dong = so luong x don gia (dung cach PR-01 tinh tong khi gui len). */
 function lineAmount(item) {

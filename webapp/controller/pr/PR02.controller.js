@@ -28,6 +28,18 @@ sap.ui.define([
 	var BACKEND = Config.BACKEND;
 	var REQUEST_TIMEOUT_MS = 15000;
 
+	// Ten tieng Viet cua bo phan. PHAI khop COST_CENTER_LABEL_VI ben
+	// src/config/master-data.js — them bo phan moi thi sua ca hai noi.
+	// Ma khong co trong bang thi hien nguyen ma, khong vo giao dien.
+	var VN_COST_CENTER = {
+		CCADM: "Phòng Hành chính",
+		CCBUS: "Phòng Kinh doanh",
+		CCFIN: "Phòng Tài chính",
+		CCOPS: "Phòng Vận hành",
+		CCPUR: "Phòng Mua sắm",
+		CCTEC: "Phòng Công nghệ"
+	};
+
 	// 18/08/2026: man nay CHI con Purchasing (cua duyet 1 — duyet la tao PR that
 	// tren SAP). CFO/CEO duyet DON HANG tren man PO-02 sau khi da co gia bao that.
 	function isApproverRole(sRole) {
@@ -215,11 +227,21 @@ sap.ui.define([
 			return "Success";
 		},
 
-		formatDuplicate: function (sMaterialNo, sDisplayId, sCostCenter, nQuantity, sUoM, sStatus) {
-			return (this.formatMatNo(sMaterialNo) || "?") + " — đề nghị " + (sDisplayId || "?")
-				+ " (bộ phận " + (sCostCenter || "?") + ", "
-				+ (Number(nQuantity) || 0) + " " + (sUoM || "") + ", "
-				+ (sStatus || "") + ")";
+		// 26/08/2026: rut gon. Ban cu: "KEYBOARD-001 — đề nghị 0010004554 (bộ phận
+		// CCOPS, 1 ST, PO_CREATED)" — nhet ca so luong, DVT va MA trang thai tho cua
+		// he thong vao mot dong. Nguoi duyet chi can biet: mon nao, PHONG nao, DON nao.
+		// Ma bo phan cung doi sang ten tieng Viet — "CCOPS" khong ai doc ra "Vận hành".
+		formatDuplicate: function (sMaterialNo, sDisplayId, sCostCenter) {
+			return (this.formatMatNo(sMaterialNo) || "?")
+				+ " · " + this.formatCostCenterVi(sCostCenter)
+				+ " — đề nghị " + (sDisplayId || "?");
+		},
+
+		/** "CCOPS" -> "Phòng Vận hành". Ma la khai bao o src/config/master-data.js
+		    (COST_CENTER_LABEL_VI) — them bo phan moi thi sua ca hai noi. */
+		formatCostCenterVi: function (sCode) {
+			var sKey = String(sCode || "").trim().toUpperCase();
+			return VN_COST_CENTER[sKey] || sKey || "?";
 		},
 
 		formatValue: function (fValue, sCurrency) {

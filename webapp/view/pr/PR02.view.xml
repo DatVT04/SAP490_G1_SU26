@@ -287,14 +287,14 @@
 								<!-- 3. Vat tu nay dang duoc de nghi o don khac (mua trung) -->
 								<VBox class="sapUiSmallMarginTop" visible="{= (${DuplicateWarnings} || []).length > 0 }">
 									<ObjectStatus
-										text="{= 'Cảnh báo trùng: ' + (${DuplicateWarnings} || []).length + ' đề nghị khác đang mua cùng vật tư' }"
+										text="{= 'Trùng vật tư với ' + (${DuplicateWarnings} || []).length + ' đề nghị đang chạy' }"
 										state="Warning"
 										icon="sap-icon://warning"
 									/>
 									<List items="{DuplicateWarnings}" showNoData="false" showSeparators="None">
 										<CustomListItem>
 											<Text
-												text="{parts: ['MaterialNo','DisplayId','CostCenter','Quantity','UoM','Status'], formatter: '.formatDuplicate'}"
+												text="{parts: ['MaterialNo','DisplayId','CostCenter'], formatter: '.formatDuplicate'}"
 												class="qdCellHint"
 											/>
 										</CustomListItem>
