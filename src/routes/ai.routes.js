@@ -157,7 +157,8 @@ router.post("/api/ai/suggest-rfq-groups", async (req, res) => {
 		+ `- Nếu không nhà cung cấp nào trong danh sách phù hợp với một nhóm, vẫn tạo nhóm đó nhưng `
 		+ `để mảng vendorCodes rỗng và nói rõ trong reason là chưa có NCC phù hợp.\n`
 		+ `- Trường "category" của nhà cung cấp là ngành hàng họ kinh doanh. Nếu nó trống hoặc chỉ là `
-		+ `tên viết tắt không rõ nghĩa thì ĐỪNG suy đoán bừa — nói rõ trong reason là thiếu dữ liệu.\n\n`
+		+ `tên viết tắt không rõ nghĩa thì ĐỪNG suy đoán bừa — nói rõ trong reason là thiếu dữ liệu.\n`
+		+ `- Mỗi "reason" TỐI ĐA 30 TỪ. Viết gọn, không nhắc lại tên các dòng đã liệt kê ở "lines".\n\n`
 		+ `CHỈ TRẢ VỀ JSON THUẦN, không kèm chữ nào khác, không bọc trong dấu \`\`\`, đúng dạng:\n`
 		+ `{"groups":[{"name":"Tên nhóm ngắn gọn","lines":["00001","00003"],"vendorCodes":["V2","V5"],`
 		+ `"reason":"Một câu ngắn giải thích vì sao gom các dòng này và vì sao mời các NCC này"}]}\n\n`
@@ -165,7 +166,11 @@ router.post("/api/ai/suggest-rfq-groups", async (req, res) => {
 		+ `phải là lineNo COPY NGUYÊN VĂN từ dữ liệu ở trên.`;
 
 	try {
-		const aiText = await callClaude(prompt, 2000);
+		// 28/08/2026 — 2000 token co dinh khong du cho PR nhieu dong: moi nhom can mot cau
+		// "reason" tieng Viet CO DAU (~60-80 token), PR 10 dong tach ra 5-6 nhom la cham
+		// tran va bi cat. Cho ngan sach chay theo so dong, chan tren 8000 de khong tru tien.
+		const groupBudget = Math.min(8000, 2000 + compactItems.length * 300);
+		const aiText = await callClaude(prompt, groupBudget);
 
 		// AI doi khi van boc JSON trong ```json ... ``` du da yeu cau khong — cat bo
 		// truoc khi parse thay vi de JSON.parse nem loi va mat toan bo ket qua.

@@ -50,9 +50,18 @@ async function callClaude(promptText, maxTokens) {
 	const budget = maxTokens || 1500;
 	let result = await callClaudeOnce(promptText, budget);
 
-	if (!result.text && result.stopReason === "max_tokens") {
-		console.error("[callClaude] Bi cat max_tokens truoc khi co text — thu lai voi budget x2 (" + budget * 2 + ").");
-		result = await callClaudeOnce(promptText, budget * 2);
+	// 28/08/2026 — BUG: dieu kien cu la (!result.text && ...), tuc chi thu lai khi model
+	// CHUA kip viet chu nao. Nhung moi endpoint AI o day deu bat tra ve JSON, ma JSON bi
+	// cat giua chung thi JSON.parse hong -> route roi vao nhanh parsed:false va do NGUYEN
+	// VAN chuoi JSON cut ngang len man hinh cho nguoi dung doc. Gap that o RFQ-01 voi PR
+	// 0010004783 (10 dong): cau tra loi dut o giua chu "Dich vu tu van giai phap CNTT".
+	// => Cu bi cat la thu lai, bat ke da co text hay chua.
+	if (result.stopReason === "max_tokens") {
+		console.error("[callClaude] Bi cat o max_tokens — thu lai voi budget x2 (" + budget * 2 + ").");
+		const retried = await callClaudeOnce(promptText, budget * 2);
+		// Chi nhan ket qua moi khi no thuc su co text, de lan thu lai that bai khong
+		// xoa mat phan da lay duoc o lan dau.
+		if (retried.text) { result = retried; }
 	}
 
 	if (!result.text) {

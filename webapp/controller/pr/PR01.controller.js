@@ -902,8 +902,12 @@ sap.ui.define([
 						if (oResponse.status === 401 || oResponse.status === 403) {
 							throw new Error("Bạn không có quyền. Vui lòng đăng nhập lại.");
 						}
+						// 26/08/2026 — xem ghi chu cung loai o PR02: 5xx co body tu te thi
+						// TRA VE de Msg.fail hien duoc muc "Xem chi tiet" kem nguyen van loi
+						// SAP, thay vi nem di chi con mot cau chung chung.
 						if (oResponse.status >= 500) {
-							throw new Error((oBody && oBody.message) || "Máy chủ đang gặp sự cố.");
+							if (oBody && (oBody.message || oBody.userMessage)) { return oBody; }
+							throw new Error("Máy chủ đang gặp sự cố.");
 						}
 						return oBody;
 					});

@@ -726,9 +726,19 @@ sap.ui.define([
 					// AI tra ve khong dung JSON: van hien nguyen van trong khung chat de
 					// nguoi dung tu doc va chia tay, thay vi mat trang khong biet vi sao.
 					if (!res.parsed || !(res.groups || []).length) {
+						// 28/08/2026 — truoc day do THANG res.raw ra man hinh. res.raw la chuoi
+						// JSON tho cua AI, va truong hop hay gap nhat lai la no BI CAT giua chung
+						// -> nguoi dung nhin thay mot doan JSON cut ngang, khong doc duoc gi ma
+						// cung khong biet phai lam gi tiep. Giu raw o console cho minh debug,
+						// con tren man hinh thi noi bang tieng Viet + chi ro buoc tiep theo.
+						if (res.raw) {
+							console.warn("[AI chia nhom] Khong parse duoc JSON. Nguyen van:", res.raw);
+						}
 						oModel.setProperty("/aiMessages", [{
 							role: "ai",
-							text: res.raw || "AI chưa đưa ra được phương án chia nhóm cho PR này."
+							text: "Chưa lập được phương án chia nhóm cho đề nghị này. "
+								+ "Bạn bấm lại nút \"AI gợi ý chia nhóm\", hoặc tự tích những dòng "
+								+ "cùng ngành hàng vào một yêu cầu báo giá rồi chọn nhà cung cấp."
 						}]);
 						that._renderAiChat();
 						return;

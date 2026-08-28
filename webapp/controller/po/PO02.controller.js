@@ -386,8 +386,18 @@ sap.ui.define([
 							if (oResponse.status === 401 || oResponse.status === 403) {
 								throw new Error((oBody && oBody.message) || "Bạn không có quyền thực hiện thao tác này.");
 							}
+							// 26/08/2026 — BUG: truoc day 5xx LUON bi nem thanh Error, keo theo
+							// vut ca body. Ma loi SAP (502) tra ve day du: userMessage (cau cho
+							// nguoi dung), detail (nguyen van loi BAPI), kind/budgetBlocked. Nem
+							// di nghia la Msg.fail khong bao gio chay: nguoi duyet chi thay mot
+							// dong "Khong tao duoc PR tren SAP." khong co muc "Xem chi tiet",
+							// va ca ca "vuot ngan sach" cung hien nhu su co he thong.
+							// Nay: server co tra loi tu te (co message/userMessage) thi TRA VE
+							// body de nhanh !success xu ly; chi nem khi body rong (server chet
+							// that su, tra HTML hoac khong tra gi).
 							if (oResponse.status >= 500) {
-								throw new Error((oBody && oBody.message) || "Máy chủ đang gặp sự cố. Vui lòng thử lại sau.");
+								if (oBody && (oBody.message || oBody.userMessage)) { return oBody; }
+								throw new Error("Máy chủ đang gặp sự cố. Vui lòng thử lại sau.");
 							}
 							return oBody;
 						});
