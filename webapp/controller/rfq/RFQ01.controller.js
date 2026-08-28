@@ -12,6 +12,11 @@ sap.ui.define([
 
 	var BACKEND = Config.BACKEND;
 
+	// Han cho toi da cho 1 luot goi AI. Chon 70s vi phia server callClaude() dat
+	// timeout 60s cho api.anthropic.com; de ngan hon thi cat oan nhung luot tra loi
+	// dai binh thuong, de dai hon thi nguoi dung ngoi nhin 3 cham vo ich.
+	var AI_TIMEOUT_MS = 70000;
+
 	return Controller.extend("com.qdavy.procurement.controller.rfq.RFQ01", {
 
 		// ── MA VAT TU CHO NGUOI DOC ──
@@ -474,6 +479,42 @@ sap.ui.define([
 		// duoc"). FormattedText khong dung duoc vi bo loc HTML cua no xoa mat class/mau nen
 		// bong bong; sap.ui.core.HTML khong loc nen giu duoc style, doi lai phai tu escape
 		// text nguoi dung/AI truoc khi noi vao chuoi HTML (xem _escapeHtml).
+		// ── GOI AI CO GIOI HAN THOI GIAN ──
+		// Truoc day cac nut AI goi thang fetch() KHONG co timeout. Request treo giua
+		// chung (ham serverless het han ma khong tra body, mang rot) -> promise khong
+		// bao gio settle -> bong bong "dang soan" (3 cham) treo vinh vien, VA co
+		// /busyAi ket o true keo theo o nhap cau hoi bi khoa luon vi no bind
+		// enabled="{= !${/busyAi} }". Nguoi dung phai F5 moi go tiep duoc (bug 28/08).
+		_aiFetch: function (sUrl, oBody) {
+			var oAbort = (typeof AbortController !== "undefined") ? new AbortController() : null;
+			var iTimer = oAbort ? setTimeout(function () { oAbort.abort(); }, AI_TIMEOUT_MS) : null;
+
+			return fetch(sUrl, {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify(oBody),
+				signal: oAbort ? oAbort.signal : undefined
+			})
+				.then(function (oResponse) {
+					// Loi 5xx/504 cua Vercel tra ve HTML chu khong phai JSON -> .json() nem
+					// loi. Nuot loi parse, tra {} de nhanh kiem tra res.success ben duoi ra
+					// thong bao tu te thay vi mot loi SyntaxError kho hieu.
+					return oResponse.json().catch(function () { return {}; });
+				})
+				.then(function (oJson) {
+					if (iTimer) { clearTimeout(iTimer); }
+					return oJson;
+				})
+				.catch(function (oError) {
+					if (iTimer) { clearTimeout(iTimer); }
+					if (oError && oError.name === "AbortError") {
+						throw new Error("Trợ lý AI phản hồi quá lâu (quá "
+							+ Math.round(AI_TIMEOUT_MS / 1000) + " giây). Vui lòng thử lại.");
+					}
+					throw new Error("Không kết nối được tới trợ lý AI. Vui lòng thử lại.");
+				});
+		},
+
 		_escapeHtml: function (sText) {
 			return String(sText || "")
 				.replace(/&/g, "&amp;")
@@ -591,21 +632,26 @@ sap.ui.define([
 				return;
 			}
 
+			// Chan gui trung: 3 nut AI deu KHONG kiem tra co busy nen mot luot dang cho
+			// van gui them duoc luot moi -> khung chat hien 2 cau hoi giong het nhau, cau
+			// sau treo 3 cham (bug 28/08, phat hien tren RFQ-02 nhung RFQ-01 dung y het
+			// co che nen dinh cung mot loi). busy="{/busyAi}" tren nut khong du: UI5 mac
+			// dinh doi 1 giay moi phu lop chan click.
+			if (oModel.getProperty("/busyAi")) {
+				MessageToast.show("Trợ lý AI đang xử lý yêu cầu trước, vui lòng đợi.");
+				return;
+			}
+
 			var firstItem = (this._currentPR._items || [])[0] || {};
 			oModel.setProperty("/busyAi", true);
 
-			fetch(BACKEND + "/api/ai/recommend-vendor", {
-				method: "POST",
-				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({
-					materialName: firstItem.Description || "",
-					materialGroup: firstItem.MaterialType || "",
-					quantity: firstItem.Quantity || "",
-					budget: this._currentPR.TotalValue || "",
-					vendors: aVendors
-				})
+			this._aiFetch(BACKEND + "/api/ai/recommend-vendor", {
+				materialName: firstItem.Description || "",
+				materialGroup: firstItem.MaterialType || "",
+				quantity: firstItem.Quantity || "",
+				budget: this._currentPR.TotalValue || "",
+				vendors: aVendors
 			})
-				.then(function (r) { return r.json(); })
 				.then(function (res) {
 					oModel.setProperty("/busyAi", false);
 					if (res && res.success) {
@@ -617,9 +663,10 @@ sap.ui.define([
 						MessageToast.show((res && res.message) || "Trợ lý AI chưa phản hồi. Vui lòng thử lại sau.");
 					}
 				})
-				.catch(function () {
+				.catch(function (oError) {
 					oModel.setProperty("/busyAi", false);
-					MessageToast.show("Không kết nối được tới trợ lý AI. Vui lòng thử lại.");
+					MessageToast.show((oError && oError.message)
+						|| "Không kết nối được tới trợ lý AI. Vui lòng thử lại.");
 				});
 		},
 
@@ -653,14 +700,13 @@ sap.ui.define([
 				return;
 			}
 
+			if (oModel.getProperty("/busyGroupAi")) {
+				MessageToast.show("Trợ lý AI đang chia nhóm, vui lòng đợi.");
+				return;
+			}
 			oModel.setProperty("/busyGroupAi", true);
 
-			fetch(BACKEND + "/api/ai/suggest-rfq-groups", {
-				method: "POST",
-				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({ items: aFree, vendors: aVendors })
-			})
-				.then(function (r) { return r.json(); })
+			this._aiFetch(BACKEND + "/api/ai/suggest-rfq-groups", { items: aFree, vendors: aVendors })
 				.then(function (res) {
 					oModel.setProperty("/busyGroupAi", false);
 					if (!res || !res.success) {
@@ -680,9 +726,10 @@ sap.ui.define([
 					that._aiGroups = res.groups;
 					that._showGroupSuggestion(res);
 				})
-				.catch(function () {
+				.catch(function (oError) {
 					oModel.setProperty("/busyGroupAi", false);
-					MessageToast.show("Không kết nối được tới trợ lý AI. Vui lòng thử lại.");
+					MessageToast.show((oError && oError.message)
+						|| "Không kết nối được tới trợ lý AI. Vui lòng thử lại.");
 				});
 		},
 
@@ -816,6 +863,16 @@ sap.ui.define([
 				return;
 			}
 
+			// Chan gui trung: 3 nut AI deu KHONG kiem tra co busy nen mot luot dang cho
+			// van gui them duoc luot moi -> khung chat hien 2 cau hoi giong het nhau, cau
+			// sau treo 3 cham (bug 28/08, phat hien tren RFQ-02 nhung RFQ-01 dung y het
+			// co che nen dinh cung mot loi). busy="{/busyAi}" tren nut khong du: UI5 mac
+			// dinh doi 1 giay moi phu lop chan click.
+			if (oModel.getProperty("/busyAi")) {
+				MessageToast.show("Trợ lý AI đang trả lời câu trước, vui lòng đợi.");
+				return;
+			}
+
 			var firstItem = ((this._currentPR && this._currentPR._items) || [])[0] || {};
 			oModel.setProperty("/busyAi", true);
 
@@ -851,20 +908,15 @@ sap.ui.define([
 				// Khong tim thay o = mach chat da bi reset -> bo qua, khong noi vao cuoi.
 			};
 
-			fetch(BACKEND + "/api/ai/ask", {
-				method: "POST",
-				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({
-					context: "recommend-vendor",
-					question: sQuestion,
-					vendors: aVendors,
-					materialName: firstItem.Description || "",
-					materialGroup: firstItem.MaterialType || "",
-					quantity: firstItem.Quantity || "",
-					budget: (this._currentPR && this._currentPR.TotalValue) || ""
-				})
+			this._aiFetch(BACKEND + "/api/ai/ask", {
+				context: "recommend-vendor",
+				question: sQuestion,
+				vendors: aVendors,
+				materialName: firstItem.Description || "",
+				materialGroup: firstItem.MaterialType || "",
+				quantity: firstItem.Quantity || "",
+				budget: (this._currentPR && this._currentPR.TotalValue) || ""
 			})
-				.then(function (r) { return r.json(); })
 				.then(function (res) {
 					oModel.setProperty("/busyAi", false);
 					if (res && res.success) {
@@ -877,10 +929,14 @@ sap.ui.define([
 						MessageToast.show((res && res.message) || "Trợ lý AI chưa phản hồi. Vui lòng thử lại sau.");
 					}
 				})
-				.catch(function () {
+				.catch(function (oError) {
+					// LUON tra co busy ve false o day: neu khong, mot request treo se lam
+					// o nhap cau hoi khoa vinh vien (no bind enabled="{= !${/busyAi} }").
 					oModel.setProperty("/busyAi", false);
-					fnFillSlot("Không gọi được AI (lỗi kết nối). Bạn thử hỏi lại giúp tôi.");
-					MessageToast.show("Không kết nối được tới trợ lý AI. Vui lòng thử lại.");
+					var sMsg = (oError && oError.message)
+						|| "Không gọi được AI (lỗi kết nối). Bạn thử hỏi lại giúp tôi.";
+					fnFillSlot(sMsg);
+					MessageToast.show(sMsg);
 				});
 		},
 
