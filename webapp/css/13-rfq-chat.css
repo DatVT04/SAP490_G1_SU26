@@ -283,3 +283,15 @@
 	color: #5B6B84;
 	line-height: 1.45;
 }
+
+/* The BOC toan bo cac dong chat — BAT BUOC phai co.
+   sap.ui.core.HTML yeu cau content co dung MOT the goc: no gan id cua control
+   len the goc de lan sau tim lai ma thay. Truoc day _renderAiChat tra ve N the
+   .qdAiChatRow song song -> chi the dau tien mang id, N-1 the con lai bi bo mo
+   coi trong DOM moi lan ve lai (bug 28/08: cau hoi lap lai o duoi, cau moi nhay
+   len tren cung, bong bong 3 cham treo mai vi la DOM chet).
+   KHONG dat display:flex o day — .qdAiChatRow tu no da la flex container roi. */
+.qdAiChatList {
+	display: block;
+	width: 100%;
+}

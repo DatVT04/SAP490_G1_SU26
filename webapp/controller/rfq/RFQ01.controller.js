@@ -605,7 +605,17 @@ sap.ui.define([
 					+ '</div>';
 			}).join("");
 
-			oModel.setProperty("/aiChatHtml", sHtml);
+			// ── PHAI BOC TRONG DUNG MOT THE GOC ──
+			// sap.ui.core.HTML yeu cau content co DUNG 1 the goc: no gan id cua control
+			// len the do de lan sau tim lai ma thay. Truoc day map().join("") tra ve N the
+			// <div> song song -> chi the DAU TIEN mang id; moi lan ve lai UI5 thay the do
+			// bang toan bo markup moi, con N-1 the cu BI BO MO COI trong DOM vinh vien.
+			// Hau qua nguoi dung thay: cau hoi moi "nhay len tren cung", cau hoi cu lap
+			// lai o duoi, va bong bong 3 cham cu treo mai vi no la DOM chet — khong con
+			// duoc model cap nhat nua du server da tra loi xong (bug 28/08).
+			// preferDOM="false" ben view KHONG cuu duoc: van de o SO the goc, khong phai
+			// o viec uu tien giu DOM.
+			oModel.setProperty("/aiChatHtml", '<div class="qdAiChatList">' + sHtml + "</div>");
 
 			// Tu cuon xuong tin moi nhat. setProperty cap nhat model dong bo nhung UI5 render
 			// DOM bat dong bo (1 tick sau) — doi setTimeout 0 la du de scrollHeight moi da co.
