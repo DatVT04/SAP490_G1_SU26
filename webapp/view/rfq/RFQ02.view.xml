@@ -353,12 +353,6 @@
 								</VBox>
 							</HBox>
 
-							<MessageStrip
-								text="Chỉ dùng khi nhà cung cấp trả lời bằng email/điện thoại. Báo giá gửi qua link trong thư mời sẽ tự hiện ở bảng so sánh. Danh sách chỉ gồm các nhà cung cấp đã được mời báo giá của yêu cầu này — muốn thêm nhà cung cấp khác thì quay lại RFQ-01 để mời."
-								type="Information"
-								showIcon="true"
-								class="sapUiSmallMarginBottom"
-							/>
 							<!-- Strip ngu canh: canh bao khi dang SUA bao gia da co (Warning,
 							     ghi de) — set o onQuoteVendorChange, xoa o
 							     _clearQuotationForm. -->
@@ -450,13 +444,6 @@
 									state="{= ${/pendingVendors}.length > 0 ? 'Warning' : 'Success' }"
 								/>
 							</HBox>
-
-							<MessageStrip
-								text="Chỉ chọn được nhà cung cấp đã có báo giá ở bước 3. Nhà cung cấp chưa nộp báo giá sẽ không xuất hiện trong danh sách dưới đây."
-								type="Information"
-								showIcon="true"
-								class="sapUiSmallMarginBottom"
-							/>
 
 							<HBox wrap="Wrap" alignItems="End" class="qdInfoRow">
 								<VBox class="sapUiSmallMarginEnd sapUiTinyMarginBottom">
